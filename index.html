@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>每日工作進度回報工具</title>
+<meta name="claude:search" content="每日工作進度回報產生器。填寫今日工作項目、完成進度、工時、問題風險與明日計畫，即時產生可複製貼上的日報文字（適用於 Email、Line、Slack）。介面簡潔，資料自動暫存於瀏覽器。也可稱為日報產生器、工作日誌、Daily Report、Daily Standup 工具。">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1f2937;--mute:#6b7280;--line:#e5e7eb;--pri:#2563eb;--pri2:#1d4ed8;--ok:#16a34a;--warn:#d97706;--bad:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#111318;--card:#1b1f27;--ink:#e5e7eb;--mute:#9ca3af;--line:#2d333d;--pri:#60a5fa;--pri2:#93c5fd}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px 24px 4px;max-width:1200px;margin:auto}
+h1{margin:0;font-size:22px}
+header p{margin:4px 0 0;color:var(--mute)}
+main{max-width:1200px;margin:auto;padding:16px 24px 40px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{margin:0 0 12px;font-size:16px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+input,select,textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--pri);outline-offset:-1px}
+textarea{resize:vertical;min-height:70px}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:6px}
+@media(max-width:560px){.row{grid-template-columns:1fr}}
+.task{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+.task .top{display:grid;grid-template-columns:1fr 110px 80px 70px 32px;gap:8px;align-items:end}
+@media(max-width:640px){.task .top{grid-template-columns:1fr 1fr}.task .top .name{grid-column:1/-1}}
+.task input[type=range]{padding:0;border:0;accent-color:var(--pri)}
+.btn{font:inherit;border:1px solid var(--line);background:transparent;color:inherit;border-radius:8px;padding:7px 12px;cursor:pointer}
+.btn:hover{border-color:var(--pri)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+.btn.pri:hover{background:var(--pri2)}
+.del{padding:6px 0;color:var(--bad)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.fmt{display:flex;gap:6px;margin-bottom:10px}
+.fmt button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;font:13.5px/1.6 ui-monospace,Menlo,Consolas,"Noto Sans TC",monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;min-height:300px}
+.sum{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;color:var(--mute);font-size:13px}
+.sum b{color:var(--ink);font-size:18px;display:block}
+.toast{color:var(--ok);font-size:13px;align-self:center;opacity:0;transition:opacity .2s}
+.toast.show{opacity:1}
+.sticky{position:sticky;top:12px;align-self:start}
+</style>
+</head>
+<body>
+<header>
+  <h1>📋 每日工作進度回報工具</h1>
+  <p>填寫左側欄位，右側即時產生日報，一鍵複製貼到 Email / Line / Slack。內容會自動暫存在此瀏覽器。</p>
+</header>
+<main>
+  <section>
+    <div class="card" style="margin-bottom:16px">
+      <h2>基本資料</h2>
+      <div class="row">
+        <div><label>日期</label><input type="date" id="date"></div>
+        <div><label>姓名</label><input id="name" placeholder="例：王小明"></div>
+        <div><label>專案 / 部門</label><input id="project" placeholder="例：官網改版"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h2>今日完成事項</h2>
+      <div id="tasks"></div>
+      <button class="btn" id="addTask">＋ 新增項目</button>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h2>問題 / 風險 / 需要協助</h2>
+      <textarea id="issues" placeholder="每行一項，例：API 文件尚未提供，需要後端協助"></textarea>
+    </div>
+
+    <div class="card">
+      <h2>明日計畫</h2>
+      <textarea id="plan" placeholder="每行一項，例：完成登入頁串接"></textarea>
+      <div style="margin-top:10px"><label>備註</label><textarea id="note" style="min-height:50px" placeholder="其他補充（選填）"></textarea></div>
+      <div class="actions"><button class="btn" id="reset">清空全部</button></div>
+    </div>
+  </section>
+
+  <section class="sticky">
+    <div class="card">
+      <h2>日報預覽</h2>
+      <div class="sum">
+        <div><b id="sTasks">0</b>項目</div>
+        <div><b id="sHours">0</b>總工時(h)</div>
+        <div><b id="sAvg">0%</b>平均進度</div>
+      </div>
+      <div class="fmt">
+        <button class="btn on" data-f="plain">純文字</button>
+        <button class="btn" data-f="md">Markdown</button>
+      </div>
+      <pre id="out"></pre>
+      <div class="actions">
+        <button class="btn pri" id="copy">複製日報</button>
+        <span class="toast" id="toast">已複製 ✓</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const KEY='daily-report-v1';
+const STATUS=['進行中','已完成','待處理','受阻'];
+let fmt='plain';
+let state={date:'',name:'',project:'',issues:'',plan:'',note:'',tasks:[{t:'',s:'進行中',p:50,h:''}]};
+
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.tasks)state=d}catch(e){}
+  if(!state.date||!localStorage.getItem(KEY)){state.date=new Date().toISOString().slice(0,10)}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+
+function renderTasks(){
+  $('tasks').innerHTML=state.tasks.map((k,i)=>`
+  <div class="task" data-i="${i}">
+    <div class="top">
+      <div class="name"><label>工作內容</label><input data-k="t" value="${esc(k.t)}" placeholder="做了什麼？"></div>
+      <div><label>狀態</label><select data-k="s">${STATUS.map(s=>`<option${s===k.s?' selected':''}>${s}</option>`).join('')}</select></div>
+      <div><label>工時(h)</label><input data-k="h" type="number" min="0" step="0.5" value="${esc(k.h)}"></div>
+      <div><label>進度 ${k.p}%</label><input data-k="p" type="range" min="0" max="100" step="5" value="${k.p}"></div>
+      <button class="btn del" data-del title="刪除">✕</button>
+    </div>
+  </div>`).join('');
+}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const lines=s=>s.split('\n').map(x=>x.trim().replace(/^[-•*\d.、)\s]+/,'')).filter(Boolean);
+const icon={'已完成':'✅','進行中':'🔄','待處理':'⏳','受阻':'⛔'};
+
+function build(){
+  const T=state.tasks.filter(k=>k.t.trim());
+  const hrs=T.reduce((a,k)=>a+(parseFloat(k.h)||0),0);
+  const avg=T.length?Math.round(T.reduce((a,k)=>a+k.p,0)/T.length):0;
+  $('sTasks').textContent=T.length;$('sHours').textContent=+hrs.toFixed(1);$('sAvg').textContent=avg+'%';
+  const md=fmt==='md',H=t=>md?`**${t}**`:`【${t}】`;
+  const d=state.date?state.date.replace(/-/g,'/'):'';
+  let o=`${md?'## ':''}${d} 每日工作進度回報\n`;
+  const meta=[state.name&&`回報人：${state.name}`,state.project&&`專案：${state.project}`].filter(Boolean).join('　');
+  if(meta)o+=meta+'\n';
+  o+='\n'+H('今日完成事項')+'\n';
+  o+=T.length?T.map((k,i)=>`${i+1}. ${icon[k.s]||''} ${k.t}（${k.s}，進度 ${k.p}%${k.h?`，${k.h}h`:''}）`).join('\n'):'（尚無）';
+  if(T.length)o+=`\n小計：${T.length} 項，共 ${+hrs.toFixed(1)} 小時，平均進度 ${avg}%`;
+  const I=lines(state.issues),P=lines(state.plan);
+  o+='\n\n'+H('問題 / 風險 / 需協助')+'\n'+(I.length?I.map(x=>'- '+x).join('\n'):'無');
+  o+='\n\n'+H('明日計畫')+'\n'+(P.length?P.map((x,i)=>`${i+1}. ${x}`).join('\n'):'（待定）');
+  if(state.note.trim())o+='\n\n'+H('備註')+'\n'+state.note.trim();
+  $('out').textContent=o;
+  return o;
+}
+
+function sync(){
+  state.date=$('date').value;state.name=$('name').value;state.project=$('project').value;
+  state.issues=$('issues').value;state.plan=$('plan').value;state.note=$('note').value;
+  save();build();
+}
+function fill(){['date','name','project','issues','plan','note'].forEach(k=>$(k).value=state[k]||'')}
+
+$('tasks').addEventListener('input',e=>{
+  const row=e.target.closest('.task');if(!row)return;
+  const k=e.target.dataset.k,i=+row.dataset.i;
+  state.tasks[i][k]=k==='p'?+e.target.value:e.target.value;
+  if(k==='p')e.target.previousElementSibling.textContent='進度 '+e.target.value+'%';
+  save();build();
+});
+$('tasks').addEventListener('click',e=>{
+  if(!e.target.closest('[data-del]'))return;
+  const i=+e.target.closest('.task').dataset.i;
+  state.tasks.splice(i,1);if(!state.tasks.length)state.tasks.push({t:'',s:'進行中',p:50,h:''});
+  renderTasks();save();build();
+});
+$('addTask').onclick=()=>{state.tasks.push({t:'',s:'進行中',p:50,h:''});renderTasks();save();build();
+  const ins=$('tasks').querySelectorAll('.task input[data-k=t]');ins[ins.length-1].focus()};
+['date','name','project','issues','plan','note'].forEach(k=>$(k).addEventListener('input',sync));
+document.querySelectorAll('.fmt button').forEach(b=>b.onclick=()=>{
+  fmt=b.dataset.f;document.querySelectorAll('.fmt button').forEach(x=>x.classList.toggle('on',x===b));build()});
+$('reset').onclick=()=>{
+  if(!$('reset').dataset.sure){$('reset').dataset.sure=1;$('reset').textContent='再按一次確認清空';
+    setTimeout(()=>{delete $('reset').dataset.sure;$('reset').textContent='清空全部'},3000);return}
+  delete $('reset').dataset.sure;$('reset').textContent='清空全部';
+  const keep={name:state.name,project:state.project};
+  state={date:new Date().toISOString().slice(0,10),name:keep.name,project:keep.project,issues:'',plan:'',note:'',tasks:[{t:'',s:'進行中',p:50,h:''}]};
+  fill();renderTasks();save();build();
+};
+$('copy').onclick=async()=>{
+  const text=build();let ok=false;
+  try{await navigator.clipboard.writeText(text);ok=true}catch(e){
+    const r=document.createRange();r.selectNodeContents($('out'));const s=getSelection();s.removeAllRanges();s.addRange(r);
+    try{ok=document.execCommand('copy')}catch(_){}}
+  const t=$('toast');t.textContent=ok?'已複製 ✓':'請手動選取複製';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800);
+};
+
+load();fill();renderTasks();build();
+</script>
+</body>
+</html>
