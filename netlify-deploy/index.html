@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漢宇建設｜修繕進度追蹤</title>
+<meta name="claude:search" content="漢宇建設修繕進度追蹤系統。建立報修案件、指派工班、記錄施工進度與施工前後照片，追蹤待受理、施工中、待驗收、已完成狀態與逾期案件，並可匯出 CSV 或複製進度摘要。資料儲存在瀏覽器。">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1f2937;--mute:#6b7280;--line:#e5e7eb;--pri:#0f4c81;--pri2:#0b3a63;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--info:#2563eb;--gray:#6b7280}
+@media(prefers-color-scheme:dark){:root{--bg:#111318;--card:#1b1f27;--ink:#e5e7eb;--mute:#9ca3af;--line:#2d333d;--pri:#4d9be0;--pri2:#7db7ec}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:1200px;margin:auto;padding:0 24px}
+header{background:var(--pri);color:#fff}
+header .wrap{display:flex;align-items:center;gap:16px;padding-top:18px;padding-bottom:18px;flex-wrap:wrap}
+.logo{width:42px;height:42px;border-radius:10px;background:#fff;color:var(--pri);display:grid;place-items:center;font-weight:800;font-size:20px}
+header h1{margin:0;font-size:20px}header p{margin:0;opacity:.8;font-size:13px}
+header .sp{flex:1}
+.btn{font:inherit;border:1px solid var(--line);background:transparent;color:inherit;border-radius:8px;padding:7px 12px;cursor:pointer}
+.btn:hover{border-color:var(--pri)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}.btn.pri:hover{background:var(--pri2)}
+header .btn{border-color:rgba(255,255,255,.5);color:#fff}header .btn.pri{background:#fff;color:var(--pri);border-color:#fff}
+.btn.bad{color:var(--bad)}
+main{padding-top:16px;padding-bottom:40px}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}
+@media(max-width:900px){.stats{grid-template-columns:repeat(3,1fr)}}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;border-left:4px solid var(--c,var(--line))}
+.stat.on{outline:2px solid var(--pri)}
+.stat b{display:block;font-size:24px;line-height:1.2}.stat span{font-size:13px;color:var(--mute)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.bar input,.bar select{width:auto;flex:1;min-width:140px}
+input,select,textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+select option{color:#1f2937}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--pri);outline-offset:-1px}
+textarea{resize:vertical;min-height:70px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;display:flex;flex-direction:column;gap:8px}
+.card:hover{border-color:var(--pri)}
+.card .t{display:flex;justify-content:space-between;gap:8px;align-items:start}
+.card .no{font-size:12px;color:var(--mute)}.card h3{margin:0;font-size:16px}
+.meta{font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 14px}
+.badge{font-size:12px;padding:2px 9px;border-radius:99px;color:#fff;background:var(--c);white-space:nowrap;height:fit-content}
+.prog{height:8px;background:var(--line);border-radius:99px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--c,var(--pri))}
+.late{color:var(--bad);font-weight:600}
+.pri-h{color:var(--bad)}
+.empty{grid-column:1/-1;text-align:center;color:var(--mute);padding:40px}
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;width:min(760px,96vw);max-height:92vh;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dh{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:var(--card);z-index:1}
+.dh h2{margin:0;font-size:17px}
+.db{padding:16px 18px;display:grid;gap:12px}
+.r2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.r3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(max-width:600px){.r2,.r3{grid-template-columns:1fr}}
+.df{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;position:sticky;bottom:0;background:var(--card)}
+.df .sp{flex:1}
+h4{margin:6px 0 0;font-size:14px}
+input[type=range]{padding:0;border:0;accent-color:var(--pri)}
+.log{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:180px;overflow:auto}
+.log li{font-size:13px;border-left:3px solid var(--pri);padding:2px 10px;background:var(--bg);border-radius:0 6px 6px 0}
+.log small{color:var(--mute);margin-right:8px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.ph{position:relative}.ph img{width:100%;height:90px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block;cursor:zoom-in}
+.ph em{position:absolute;left:4px;top:4px;font-style:normal;font-size:11px;background:rgba(0,0,0,.65);color:#fff;border-radius:4px;padding:0 5px}
+.ph button{position:absolute;right:3px;top:3px;border:0;background:rgba(0,0,0,.65);color:#fff;border-radius:50%;width:20px;height:20px;cursor:pointer;line-height:1}
+.addrow{display:flex;gap:8px}.addrow input{flex:1}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:8px 16px;border-radius:99px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}
+#lb img{max-width:94vw;max-height:90vh;display:block}
+#lb{padding:0;border:0;background:transparent;width:auto}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="logo">漢</div>
+  <div><h1>漢宇建設｜修繕進度追蹤</h1><p>報修受理 → 排程施工 → 驗收結案，進度一目了然</p></div>
+  <div class="sp"></div>
+  <button class="btn" id="copy">複製進度摘要</button>
+  <button class="btn" id="csv">匯出 CSV</button>
+  <button class="btn pri" id="add">＋ 新增案件</button>
+</div></header>
+
+<main class="wrap">
+  <div class="stats" id="stats"></div>
+  <div class="bar">
+    <input id="q" type="search" placeholder="搜尋案號、社區、客戶、地址、工班…">
+    <select id="fCat"></select>
+    <select id="fSort"><option value="due">依預定完工日</option><option value="new">依最新建立</option><option value="pri">依優先度</option></select>
+  </div>
+  <div class="grid" id="list"></div>
+</main>
+
+<dialog id="dlg">
+  <div class="dh"><h2 id="dTitle">案件</h2><button class="btn" id="dClose">✕</button></div>
+  <div class="db">
+    <div class="r3">
+      <div><label>案號</label><input id="no"></div>
+      <div><label>報修日期</label><input type="date" id="rdate"></div>
+      <div><label>預定完工日</label><input type="date" id="due"></div>
+    </div>
+    <div class="r2">
+      <div><label>案名 / 報修標題 *</label><input id="title" placeholder="例：浴室天花板漏水"></div>
+      <div><label>社區 / 建案</label><input id="site" placeholder="例：漢宇御園"></div>
+    </div>
+    <div class="r3">
+      <div><label>戶別 / 地址</label><input id="addr" placeholder="例：A棟 12F-3"></div>
+      <div><label>住戶 / 聯絡人</label><input id="cust"></div>
+      <div><label>聯絡電話</label><input id="tel" type="tel"></div>
+    </div>
+    <div class="r3">
+      <div><label>類別</label><select id="cat"></select></div>
+      <div><label>優先度</label><select id="prio"><option>一般</option><option>急件</option><option>低</option></select></div>
+      <div><label>負責人 / 工班</label><input id="who" placeholder="例：王師傅（水電）"></div>
+    </div>
+    <div><label>問題描述</label><textarea id="desc"></textarea></div>
+    <div class="r2">
+      <div><label>狀態</label><select id="status"></select></div>
+      <div><label>完成進度 <b id="pv">0%</b></label><input id="prog" type="range" min="0" max="100" step="5"></div>
+    </div>
+
+    <h4>進度紀錄</h4>
+    <ul class="log" id="log"></ul>
+    <div class="addrow"><input id="logIn" placeholder="新增一筆進度紀錄，按 Enter 或「新增」"><button class="btn" id="logAdd">新增</button></div>
+
+    <h4>施工照片（施工前 / 中 / 後）</h4>
+    <div class="photos" id="photos"></div>
+    <div class="addrow">
+      <select id="pk" style="width:110px;flex:none"><option>施工前</option><option>施工中</option><option>完工後</option></select>
+      <input type="file" id="pf" accept="image/*" multiple>
+    </div>
+  </div>
+  <div class="df"><button class="btn bad" id="del">刪除案件</button><span class="sp"></span><button class="btn" id="cancel">取消</button><button class="btn pri" id="save">儲存</button></div>
+</dialog>
+<dialog id="lb"><img id="lbi" alt=""></dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const KEY='hanyu-repair-v1';
+const ST=[['待受理','#6b7280'],['已排程','#2563eb'],['施工中','#d97706'],['待驗收','#7c3aed'],['已完成','#16a34a'],['暫緩','#9ca3af']];
+const COL=Object.fromEntries(ST);
+const CATS=['漏水 / 防水','壁癌 / 油漆','水電管線','門窗 / 五金','地磚 / 泥作','木作 / 櫃體','公設 / 外牆','其他'];
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const now=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16).replace('T',' ')};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const addDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+
+let cases=[],cur=null,isNew=false,fStatus='';
+function load(){
+  try{const d=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(d)){cases=d;return}}catch(e){}
+  cases=[
+   {id:'HY-'+today().slice(0,4)+'-001',rdate:addDays(-9),due:addDays(-2),title:'浴室天花板漏水',site:'漢宇御園',addr:'A棟 12F-3',cust:'陳先生',tel:'0912-000-111',cat:CATS[0],prio:'急件',who:'王師傅（防水）',desc:'主浴室天花板滴水，疑似樓上排水管滲漏。',status:'施工中',prog:60,log:[{t:addDays(-9)+' 09:00',s:'受理報修'},{t:addDays(-6)+' 14:00',s:'現場會勘，確認為樓上排水管接頭滲漏'},{t:addDays(-3)+' 10:30',s:'管線更換完成，進行防水施作'}],photos:[]},
+   {id:'HY-'+today().slice(0,4)+'-002',rdate:addDays(-3),due:addDays(7),title:'客廳牆面壁癌',site:'漢宇天序',addr:'B棟 5F-2',cust:'林小姐',tel:'0933-000-222',cat:CATS[1],prio:'一般',who:'李師傅（油漆）',desc:'客廳北側牆面壁癌、油漆剝落。',status:'已排程',prog:10,log:[{t:addDays(-3)+' 11:00',s:'受理報修'},{t:addDays(-1)+' 16:00',s:'已與住戶約定施工日'}],photos:[]},
+   {id:'HY-'+today().slice(0,4)+'-003',rdate:addDays(-14),due:addDays(-5),title:'大門門鎖更換',site:'漢宇御園',addr:'C棟 3F-1',cust:'張先生',tel:'0955-000-333',cat:CATS[3],prio:'一般',who:'五金行',desc:'門鎖卡死，需更換。',status:'待驗收',prog:95,log:[{t:addDays(-14)+' 09:00',s:'受理報修'},{t:addDays(-5)+' 15:00',s:'門鎖更換完成，待住戶驗收'}],photos:[]}
+  ];
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(cases));return true}catch(e){toast('儲存空間不足，請刪除部分照片');return false}}
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
+const late=c=>c.due&&c.due<today()&&!['已完成','暫緩'].includes(c.status);
+const daysLeft=c=>Math.round((new Date(c.due)-new Date(today()))/864e5);
+
+function stats(){
+  const n=s=>cases.filter(c=>c.status===s).length;
+  const items=[['','全部',cases.length,'#0f4c81'],['待受理','待受理',n('待受理'),COL['待受理']],['施工中','施工中',n('施工中')+n('已排程'),COL['施工中']],['待驗收','待驗收',n('待驗收'),COL['待驗收']],['已完成','已完成',n('已完成'),COL['已完成']],['逾期','逾期',cases.filter(late).length,'#dc2626']];
+  $('stats').innerHTML=items.map(([k,l,v,c])=>`<div class="stat${fStatus===k?' on':''}" data-s="${k}" style="--c:${c}"><b>${v}</b><span>${l}${k==='施工中'?'（含已排程）':''}</span></div>`).join('');
+}
+function render(){
+  stats();
+  const q=$('q').value.trim().toLowerCase(),cat=$('fCat').value,so=$('fSort').value;
+  let L=cases.filter(c=>{
+    if(fStatus==='逾期'){if(!late(c))return false}
+    else if(fStatus==='施工中'){if(!['施工中','已排程'].includes(c.status))return false}
+    else if(fStatus&&c.status!==fStatus)return false;
+    if(cat&&c.cat!==cat)return false;
+    return !q||[c.id,c.title,c.site,c.addr,c.cust,c.who,c.desc].join(' ').toLowerCase().includes(q)});
+  const pr={'急件':0,'一般':1,'低':2};
+  L.sort(so==='new'?(a,b)=>b.rdate.localeCompare(a.rdate):so==='pri'?(a,b)=>pr[a.prio]-pr[b.prio]||(a.due||'9').localeCompare(b.due||'9'):(a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+  $('list').innerHTML=L.length?L.map(c=>{
+    const col=COL[c.status];const dl=c.due?daysLeft(c.due):null;
+    const dueTxt=!c.due?'未訂完工日':late(c)?`<span class="late">逾期 ${-dl} 天（${c.due}）</span>`:c.status==='已完成'?`完工 ${c.due}`:`預定 ${c.due}${dl>=0?`（剩 ${dl} 天）`:''}`;
+    return `<div class="card" data-id="${esc(c.id)}">
+    <div class="t"><div><div class="no">${esc(c.id)}　${esc(c.cat)}</div><h3>${c.prio==='急件'?'<span class="pri-h">🔥</span> ':''}${esc(c.title)}</h3></div><span class="badge" style="--c:${col}">${c.status}</span></div>
+    <div class="meta"><span>📍 ${esc(c.site)} ${esc(c.addr)}</span><span>👤 ${esc(c.cust)||'—'}</span><span>🔧 ${esc(c.who)||'未指派'}</span></div>
+    <div class="prog" style="--c:${col}"><i style="width:${c.prog}%"></i></div>
+    <div class="meta"><span>進度 ${c.prog}%</span><span>${dueTxt}</span><span>📷 ${c.photos.length}</span></div>
+    </div>`}).join(''):'<div class="empty">沒有符合的案件</div>';
+}
+
+/* dialog */
+const fields={no:'id',rdate:'rdate',due:'due',title:'title',site:'site',addr:'addr',cust:'cust',tel:'tel',cat:'cat',prio:'prio',who:'who',desc:'desc',status:'status',prog:'prog'};
+function open(c,fresh){
+  cur=JSON.parse(JSON.stringify(c));isNew=fresh;cur._st=cur.status;
+  $('dTitle').textContent=fresh?'新增修繕案件':'案件 '+c.id;
+  for(const [el,k] of Object.entries(fields))$(el).value=cur[k]??'';
+  $('pv').textContent=cur.prog+'%';
+  $('del').style.display=fresh?'none':'';
+  drawLog();drawPhotos();$('dlg').showModal();
+}
+function drawLog(){$('log').innerHTML=cur.log.slice().reverse().map(l=>`<li><small>${esc(l.t)}</small>${esc(l.s)}</li>`).join('')||'<li>尚無紀錄</li>'}
+function drawPhotos(){$('photos').innerHTML=cur.photos.map((p,i)=>`<div class="ph"><img src="${p.d}" data-i="${i}" alt=""><em>${p.k}</em><button data-d="${i}" title="刪除">×</button></div>`).join('')}
+function read(){for(const [el,k] of Object.entries(fields))cur[k]=el==='prog'?+$(el).value:$(el).value.trim?.()??$(el).value;
+  cur.prog=+$('prog').value}
+function nextId(){const y=today().slice(0,4);const n=cases.map(c=>+(c.id.match(/-(\d+)$/)||[0,0])[1]).reduce((a,b)=>Math.max(a,b),0)+1;return `HY-${y}-${String(n).padStart(3,'0')}`}
+
+$('add').onclick=()=>open({id:nextId(),rdate:today(),due:addDays(14),title:'',site:'',addr:'',cust:'',tel:'',cat:CATS[0],prio:'一般',who:'',desc:'',status:'待受理',prog:0,log:[{t:now(),s:'受理報修'}],photos:[]},true);
+$('list').onclick=e=>{const c=e.target.closest('.card');if(c)open(cases.find(x=>x.id===c.dataset.id),false)};
+$('dClose').onclick=$('cancel').onclick=()=>$('dlg').close();
+$('prog').oninput=()=>$('pv').textContent=$('prog').value+'%';
+$('status').onchange=()=>{if($('status').value==='已完成'){$('prog').value=100;$('pv').textContent='100%'}};
+$('logAdd').onclick=()=>{const v=$('logIn').value.trim();if(!v)return;cur.log.push({t:now(),s:v});$('logIn').value='';drawLog()};
+$('logIn').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('logAdd').click()}};
+$('photos').onclick=e=>{
+  if(e.target.dataset.d!==undefined){cur.photos.splice(+e.target.dataset.d,1);drawPhotos();return}
+  if(e.target.tagName==='IMG'){$('lbi').src=e.target.src;$('lb').showModal()}};
+$('lb').onclick=()=>$('lb').close();
+$('pf').onchange=async e=>{
+  for(const f of e.target.files){
+    try{cur.photos.push({k:$('pk').value,d:await shrink(f)})}catch(_){toast('無法讀取圖片：'+f.name)}}
+  e.target.value='';drawPhotos()};
+function shrink(file){return new Promise((res,rej)=>{
+  const u=URL.createObjectURL(file),im=new Image();
+  im.onload=()=>{const m=900,s=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');
+    c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.65))};
+  im.onerror=rej;im.src=u})}
+$('save').onclick=()=>{
+  read();
+  if(!cur.title){toast('請填寫案名');$('title').focus();return}
+  if(cur.status!==cur._st&&!isNew)cur.log.push({t:now(),s:`狀態變更：${cur._st} → ${cur.status}`});
+  delete cur._st;
+  if(isNew)cases.unshift(cur);else{const i=cases.findIndex(c=>c.id===$('dTitle').textContent.replace('案件 ',''));
+    if(i>=0)cases[i]=cur;else cases.unshift(cur)}
+  if(save()){$('dlg').close();render();toast('已儲存')}};
+$('del').onclick=()=>{
+  if(!$('del').dataset.s){$('del').dataset.s=1;$('del').textContent='再按一次確認刪除';setTimeout(()=>{delete $('del').dataset.s;$('del').textContent='刪除案件'},3000);return}
+  delete $('del').dataset.s;$('del').textContent='刪除案件';
+  cases=cases.filter(c=>c.id!==$('dTitle').textContent.replace('案件 ',''));save();$('dlg').close();render()};
+
+$('stats').onclick=e=>{const s=e.target.closest('.stat');if(!s)return;fStatus=fStatus===s.dataset.s?'':s.dataset.s;render()};
+$('q').oninput=$('fCat').onchange=$('fSort').onchange=render;
+$('fCat').innerHTML='<option value="">所有類別</option>'+CATS.map(c=>`<option>${c}</option>`).join('');
+$('cat').innerHTML=CATS.map(c=>`<option>${c}</option>`).join('');
+$('status').innerHTML=ST.map(([s])=>`<option>${s}</option>`).join('');
+
+$('csv').onclick=()=>{
+  const h=['案號','報修日期','預定完工','案名','社區','戶別','住戶','電話','類別','優先度','負責人','狀態','進度%','問題描述','最新紀錄'];
+  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const rows=cases.map(c=>[c.id,c.rdate,c.due,c.title,c.site,c.addr,c.cust,c.tel,c.cat,c.prio,c.who,c.status,c.prog,c.desc,(c.log.at(-1)||{}).s].map(q).join(','));
+  const b=new Blob(['\ufeff'+[h.map(q).join(','),...rows].join('\n')],{type:'text/csv'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`漢宇建設修繕進度_${today()}.csv`;a.click();URL.revokeObjectURL(a.href)};
+$('copy').onclick=async()=>{
+  const open_=cases.filter(c=>c.status!=='已完成');
+  let o=`【漢宇建設 修繕進度摘要】${today().replace(/-/g,'/')}\n共 ${cases.length} 案｜未完成 ${open_.length}｜已完成 ${cases.length-open_.length}｜逾期 ${cases.filter(late).length}\n`;
+  o+='\n'+open_.map(c=>`${late(c)?'⚠️':'•'} ${c.id} ${c.site} ${c.addr}｜${c.title}\n   ${c.status} ${c.prog}%｜${c.who||'未指派'}｜預定 ${c.due||'未訂'}${(c.log.at(-1)?`\n   最新：${c.log.at(-1).s}`:'')}`).join('\n');
+  try{await navigator.clipboard.writeText(o);toast('已複製進度摘要 ✓')}catch(e){toast('複製失敗，請改用匯出 CSV')}};
+
+load();render();
+</script>
+</body>
+</html>
