@@ -75,6 +75,13 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
 #lb .nav{position:absolute;top:50%;transform:translateY(-50%);font-size:34px;background:rgba(255,255,255,.12);border:0;color:#fff;width:48px;height:64px;cursor:pointer;border-radius:8px}
 #lb .nav.l{left:8px}#lb .nav.r{right:8px}
 #lb .cls{position:absolute;right:12px;top:10px;font-size:28px;background:none;border:0;color:#fff;cursor:pointer}
+#md{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:150;display:none;align-items:center;justify-content:center;padding:16px}
+#md.show{display:flex}
+#md .box{background:var(--card);color:var(--ink);border-radius:12px;padding:16px;width:min(440px,100%);max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+#md h3{margin:0 0 8px;font-size:16px}
+#md .msg{white-space:pre-wrap;color:var(--mute);font-size:14px;margin-bottom:10px}
+#md textarea{min-height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;margin-bottom:8px}
+#md .bt{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:8px 16px;border-radius:20px;font-size:13px;z-index:200;opacity:0;pointer-events:none;transition:opacity .25s}
 #toast.show{opacity:1}
 </style>
@@ -86,7 +93,6 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
   <button class="btn" id="bExp">匯出</button>
   <button class="btn" id="bImp">匯入</button>
   <button class="btn bad" id="bClr">清除全部</button>
-  <input type="file" id="fImp" accept="application/json,.json" hidden>
 </header>
 <div id="app">
   <div id="vp">
@@ -106,6 +112,7 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
 </div>
 <div id="lb"><button class="cls">✕</button><button class="nav l">‹</button><img alt=""><p></p><button class="nav r">›</button></div>
 <input type="file" id="fPh" accept="image/*" multiple hidden>
+<div id="md"><div class="box"><h3></h3><div class="msg"></div><div class="x"></div><div class="bt"></div></div></div>
 <div id="toast"></div>
 <script>
 (()=>{
@@ -115,6 +122,24 @@ const vp=$('#vp'),stage=$('#stage'),plan=$('#plan');
 let pins=[],selId=null,nextNo=1;const pinEls=new Map();
 let W=1,H=1,s=1,tx=0,ty=0,minS=.1,maxS=1.5;
 const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+
+/* ---------- in-page dialog (replaces confirm/prompt) ---------- */
+const md=$('#md');
+function dlg({title,msg='',extra,buttons}){
+  return new Promise(res=>{
+    md.querySelector('h3').textContent=title;md.querySelector('.msg').textContent=msg;
+    const x=md.querySelector('.x');x.innerHTML='';if(extra)x.appendChild(extra);
+    const bt=md.querySelector('.bt');bt.innerHTML='';
+    const close=v=>{md.classList.remove('show');res(v)};
+    buttons.forEach(([label,val,cls,keep])=>{
+      const b=document.createElement('button');b.className='btn '+(cls||'');b.textContent=label;
+      b.onclick=async()=>{if(typeof val==='function'){const r=await val(b);if(keep||r===false)return;close(r)}else close(val)};bt.appendChild(b);
+    });
+    md.onclick=e=>{if(e.target===md)close(null)};
+    md.classList.add('show');
+  });
+}
+const ask=(title,msg,ok='確定',bad=true)=>dlg({title,msg,buttons:[['取消',false],[ok,true,bad?'bad':'pri']]}).then(v=>v===true);
 
 /* ---------- storage (IndexedDB) ---------- */
 const DB='floorplan-pins',KEY='state';
@@ -280,13 +305,13 @@ function renderEdit(){
     d.innerHTML='<img alt=""><button class="x" title="刪除照片">✕</button><input type="text" placeholder="照片註解…">';
     const im=d.querySelector('img');im.src=ph.src;im.onclick=()=>lightbox(p,i);
     const inp=d.querySelector('input');inp.value=ph.cap||'';inp.oninput=()=>{ph.cap=inp.value;save()};
-    d.querySelector('.x').onclick=()=>{if(confirm('刪除這張照片？')){p.photos.splice(i,1);save();renderAll()}};
+    d.querySelector('.x').onclick=async()=>{if(await ask('刪除照片','確定刪除這張照片？','刪除')){p.photos.splice(i,1);save();renderAll()}};
     grid.appendChild(d);
   });
   const add=document.createElement('div');add.className='addph';add.innerHTML='＋ 新增照片<br>（可多選／拍照）';
   add.onclick=()=>{$('#fPh').value='';$('#fPh').click()};grid.appendChild(add);
   E.querySelector('#eDone').onclick=()=>{select(null)};
-  E.querySelector('#eDel').onclick=()=>{if(confirm('刪除標記 #'+p.no+' 及其全部照片？')){pins=pins.filter(q=>q!==p);selId=null;save();renderAll();tab('L')}};
+  E.querySelector('#eDel').onclick=async()=>{if(await ask('刪除標記','刪除標記 #'+p.no+' 及其全部照片？','刪除')){pins=pins.filter(q=>q!==p);selId=null;save();renderAll();tab('L')}};
   if(keepFocus)ta.focus();
 }
 $('#fPh').onchange=async e=>{
@@ -323,27 +348,34 @@ addEventListener('keydown',e=>{
 
 /* ---------- header actions ---------- */
 $('#bTog').onclick=e=>{document.body.classList.toggle('hidepins');e.target.textContent=document.body.classList.contains('hidepins')?'顯示標記':'隱藏標記'};
-$('#bExp').onclick=()=>{
-  pruneEmpty();
-  const blob=new Blob([JSON.stringify({v:1,plan:'3-4F',nextNo,pins},null,1)],{type:'application/json'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-  a.download='平面圖標註_'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  toast('已匯出 '+pins.length+' 個標記');
+function exportText(){pruneEmpty();return JSON.stringify({v:1,plan:'3-4F',nextNo,pins})}
+$('#bExp').onclick=async()=>{
+  const txt=exportText();const mb=(txt.length/1048576).toFixed(1);
+  const ta=document.createElement('textarea');ta.readOnly=true;ta.hidden=true;ta.value=txt;
+  await dlg({title:'匯出備份',msg:`共 ${pins.length} 個標記，約 ${mb} MB。\n按「複製」後，貼到記事本、雲端筆記或傳給自己保存；日後用「匯入」貼回即可還原。`,extra:ta,buttons:[
+    ['關閉',null],
+    ['複製',async b=>{
+      try{await navigator.clipboard.writeText(txt);toast('已複製 '+pins.length+' 個標記');return null}
+      catch(e){ta.hidden=false;ta.select();b.textContent='請手動全選複製';return false}
+    },'pri',true]]});
 };
-$('#bImp').onclick=()=>$('#fImp').click();
-$('#fImp').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
-  try{
-    const d=JSON.parse(await f.text());if(!Array.isArray(d.pins))throw 0;
-    const rep=pins.length&&confirm('按「確定」＝取代現有標記\n按「取消」＝合併加入');
-    const ok=d.pins.filter(p=>typeof p.x==='number'&&typeof p.y==='number').map(p=>({id:uid(),no:0,x:p.x,y:p.y,note:String(p.note||''),color:COLORS[p.color]?p.color:'blue',photos:(p.photos||[]).filter(h=>h&&typeof h.src==='string'&&h.src.startsWith('data:image/')).map(h=>({src:h.src,cap:String(h.cap||'')}))}));
-    if(rep||!pins.length){pins=[];nextNo=1}
-    ok.forEach(p=>{p.no=nextNo++;pins.push(p)});
-    selId=null;save();renderAll();tab('L');toast('已匯入 '+ok.length+' 個標記');
-  }catch(err){toast('匯入失敗：檔案格式不正確')}
-  e.target.value='';
+$('#bImp').onclick=async()=>{
+  const ta=document.createElement('textarea');ta.placeholder='在此貼上先前複製的備份資料，或選擇 .json 檔';
+  const wrap=document.createElement('div');wrap.appendChild(ta);
+  const fi=document.createElement('input');fi.type='file';fi.accept='application/json,.json';
+  fi.onchange=async()=>{if(fi.files[0])ta.value=await fi.files[0].text()};wrap.appendChild(fi);
+  const run=mode=>()=>{
+    try{
+      const d=JSON.parse(ta.value);if(!Array.isArray(d.pins))throw 0;
+      const ok=d.pins.filter(p=>p&&typeof p.x==='number'&&typeof p.y==='number').map(p=>({id:uid(),no:0,x:Math.min(1,Math.max(0,p.x)),y:Math.min(1,Math.max(0,p.y)),note:String(p.note||''),color:COLORS[p.color]?p.color:'blue',photos:(Array.isArray(p.photos)?p.photos:[]).filter(h=>h&&typeof h.src==='string'&&h.src.startsWith('data:image/')).map(h=>({src:h.src,cap:String(h.cap||'')}))}));
+      if(mode==='replace'){pins=[];nextNo=1}
+      ok.forEach(p=>{p.no=nextNo++;pins.push(p)});
+      selId=null;save();renderAll();tab('L');toast('已匯入 '+ok.length+' 個標記');return null;
+    }catch(err){toast('匯入失敗：資料格式不正確');return false}
+  };
+  await dlg({title:'匯入備份',msg:'「取代」會清除現有標記；「合併」會加在現有標記之後。',extra:wrap,buttons:[['取消',null],['合併',run('merge'),''],['取代',run('replace'),'bad']]});
 };
-$('#bClr').onclick=()=>{if(pins.length&&confirm('確定清除全部標記與照片？此動作無法復原（建議先匯出備份）')){pins=[];nextNo=1;selId=null;save();renderAll();tab('L')}};
+$('#bClr').onclick=async()=>{if(pins.length&&await ask('清除全部','確定清除全部標記與照片？此動作無法復原（建議先匯出備份）。','清除全部')){pins=[];nextNo=1;selId=null;save();renderAll();tab('L')}};
 
 load().then(d=>{if(d&&Array.isArray(d.pins)){pins=d.pins;nextNo=d.nextNo||pins.length+1;renderAll()}});
 })();
