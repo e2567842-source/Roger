@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>漢宇建設｜修繕進度追蹤</title>
+<meta name="claude:search" content="漢宇建設案場修繕進度追蹤工具。依棟別、樓層、戶別、房間記錄每道工序（可自訂）的完成日期、照片與備註；完成狀況總覽以顏色顯示各戶進度，並提醒下一道工序的建議日期；顯示今日工數；可匯出 CSV 與備份。資料存於瀏覽器。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --navy-950:#0a1a2b;--navy-900:#0d2338;--navy-800:#123152;--navy-700:#183f66;--blue-grid:#2a5a86;
+  --cyan:#6fd6d1;--cyan-dim:#3d8f8c;--amber:#c8791a;--green:#1f8a53;--paper:#f4f0e6;--danger:#e0645a;--radius:6px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--navy-950);
+  background-image:
+    repeating-linear-gradient(0deg,rgba(111,214,209,.045) 0,rgba(111,214,209,.045) 1px,transparent 1px,transparent 32px),
+    repeating-linear-gradient(90deg,rgba(111,214,209,.045) 0,rgba(111,214,209,.045) 1px,transparent 1px,transparent 32px);
+  color:var(--paper);font-family:'Noto Sans TC','Inter',system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;min-height:100vh;
+}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 80px}
+header.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:14px;border-bottom:2px solid var(--blue-grid);padding-bottom:16px}
+.eyebrow{font-family:'Oswald',sans-serif;letter-spacing:.25em;font-size:11px;color:var(--cyan);margin-bottom:4px}
+h1{font-family:'Oswald','Noto Sans TC',sans-serif;font-weight:600;font-size:28px;margin:0;letter-spacing:.02em}
+.sub{color:#9db4c9;font-size:12.5px;margin-top:4px}
+.tabs{display:flex;border:1px solid var(--blue-grid);border-radius:var(--radius);overflow:hidden;flex-wrap:wrap}
+.tabs button{font-family:'Oswald','Noto Sans TC',sans-serif;font-size:15px;letter-spacing:.05em;background:var(--navy-900);color:#9db4c9;border:none;padding:10px 20px;cursor:pointer}
+.tabs button.active{background:var(--cyan);color:var(--navy-950);font-weight:600}
+.tabs button:not(.active):hover{background:var(--navy-800);color:var(--paper)}
+.btn{font-family:'Noto Sans TC',sans-serif;background:var(--navy-800);color:var(--paper);border:1px solid var(--blue-grid);border-radius:4px;padding:8px 14px;cursor:pointer;font-size:13px}
+.btn:hover{background:var(--navy-700);border-color:var(--cyan-dim)}
+.btn.primary{background:var(--cyan);color:var(--navy-950);border-color:var(--cyan);font-weight:700}
+.btn.primary:hover{background:#8ae2de}
+.btn.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.4;cursor:default}
+.viewTabs{display:flex;margin:0 0 12px;border:1px solid var(--cyan-dim);border-radius:var(--radius);overflow:hidden}
+.viewTabs button{flex:1;font-size:16px;font-weight:700;padding:12px 8px;background:var(--navy-900);color:#9db4c9;border:none;cursor:pointer;font-family:inherit}
+.viewTabs button.on{background:var(--cyan);color:var(--navy-950)}
+.panel{background:rgba(13,35,56,.85);border:1px solid var(--blue-grid);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.flabel{font-size:12px;color:var(--cyan);letter-spacing:.08em}
+.hint{font-size:12px;color:#7f9ab3}
+input,select,textarea{font-family:inherit;font-size:14px;background:var(--navy-950);color:var(--paper);border:1px solid var(--blue-grid);border-radius:4px;padding:8px 10px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--cyan);outline-offset:-1px}
+textarea{width:100%;resize:vertical;min-height:70px}
+input[type=date]{color-scheme:dark}
+h2{font-family:'Oswald','Noto Sans TC',sans-serif;font-size:16px;margin:0 0 10px;font-weight:600}
+h2 .n{color:var(--cyan);font-size:13px;margin-left:6px}
+
+/* room chips */
+.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.room{border-radius:6px;padding:10px 6px;text-align:center;cursor:pointer;color:#111;border:2px solid rgba(0,0,0,.25);line-height:1.35;user-select:none}
+.room b{display:block;font-size:15px}.room span{font-size:12px}
+.room.sel{outline:3px solid var(--cyan);outline-offset:1px;border-color:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:#9db4c9;margin-top:10px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:4px;vertical-align:-1px;border:1px solid rgba(255,255,255,.3)}
+
+/* list */
+.listRow{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;align-items:start}
+@media(max-width:820px){.listRow{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:#7f9ab3;font-weight:500;font-size:11px;letter-spacing:.04em;padding:6px 8px;border-bottom:1px solid var(--blue-grid);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid rgba(42,90,134,.4);vertical-align:top}
+tr.clk{cursor:pointer}tr.clk:hover td{background:rgba(111,214,209,.07)}
+.tag{display:inline-block;border-radius:3px;padding:1px 7px;color:#111;font-size:12px;font-weight:600;white-space:nowrap}
+.dc .r{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px}
+.dc .r .bar{flex:1;height:8px;background:var(--navy-950);border-radius:4px;overflow:hidden}
+.dc .r .bar i{display:block;height:100%}
+.dc .r b{min-width:22px;text-align:right}
+.dc .d{font-size:11px;color:#7f9ab3;margin-bottom:10px}
+
+/* status */
+.seg2{display:flex;border:1px solid var(--blue-grid);border-radius:var(--radius);overflow:hidden}
+.seg2 button{flex:1;font-size:14px;padding:9px 12px;background:var(--navy-900);color:#9db4c9;border:none;cursor:pointer;font-family:inherit}
+.seg2 button.on{background:var(--paper);color:var(--navy-950);font-weight:700}
+.stGrid{display:grid;gap:5px}
+.stFl{display:flex;align-items:center;justify-content:center;font-family:'Oswald',sans-serif;font-size:14px;color:#9db4c9}
+.stHead{text-align:center;font-size:13px;color:var(--cyan);font-weight:700}
+.stCell{border-radius:5px;padding:6px 4px 5px;min-height:62px;cursor:pointer;background:var(--paper);color:#111;border:2px solid rgba(0,0,0,.25);text-align:center;line-height:1.3}
+.stCell.on{outline:3px solid var(--cyan);outline-offset:1px}
+.stCell .l1{font-size:13px;font-weight:700}.stCell .l2{font-size:11.5px}
+.strip{display:flex;height:8px;border-radius:3px;overflow:hidden;margin:4px 3px 3px;border:1px solid rgba(0,0,0,.3);background:#fff}
+.strip i{display:block}
+.big{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
+.big b{font-family:'Oswald',sans-serif;font-size:38px;color:var(--cyan)}
+.pbar{height:10px;background:var(--navy-950);border-radius:5px;overflow:hidden;margin-bottom:12px;display:flex}
+.late{color:var(--danger);font-weight:700}
+.todo{font-size:13px;line-height:1.9}
+.todo .g{margin-bottom:8px}
+
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(5,12,20,.72);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.overlay.show{display:flex}
+.modal{background:var(--navy-900);border:1px solid var(--blue-grid);border-radius:8px;width:100%;max-width:480px;max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.modal.wide{max-width:620px}
+.mh{padding:14px 18px 10px;border-bottom:1px solid var(--blue-grid);display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:var(--navy-900)}
+.mh h3{margin:0;font-size:17px}
+.mh .close{cursor:pointer;color:#7f9ab3;font-size:22px;background:none;border:none;line-height:1}
+.mb{padding:14px 18px 6px;display:flex;flex-direction:column;gap:14px}
+.mf{padding:12px 18px 18px;display:flex;justify-content:space-between;gap:8px}
+.fr label{display:block;font-size:12px;color:var(--cyan);margin-bottom:6px;letter-spacing:.06em}
+.ctx{background:var(--navy-950);border:1px solid var(--blue-grid);border-radius:4px;padding:8px 10px;font-size:13.5px}
+.chipset{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:8px 13px;border-radius:99px;border:1px solid var(--blue-grid);background:var(--navy-950);color:#9db4c9;font-size:14px;cursor:pointer;user-select:none}
+.chip.on{background:var(--cyan);border-color:var(--cyan);color:var(--navy-950);font-weight:700}
+.chip small{opacity:.7;font-size:11px;margin-left:3px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:8px;margin-bottom:8px}
+.ph{position:relative}.ph img{width:100%;height:80px;object-fit:cover;border-radius:4px;border:1px solid var(--blue-grid);display:block;cursor:zoom-in}
+.ph button{position:absolute;right:3px;top:3px;border:0;background:rgba(0,0,0,.7);color:#fff;border-radius:50%;width:20px;height:20px;cursor:pointer;line-height:1}
+.err{color:var(--danger);font-size:13px;min-height:1em}
+#pvImg{max-width:96vw;max-height:88vh;border-radius:4px}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--cyan);color:var(--navy-950);font-weight:700;padding:9px 18px;border-radius:99px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99}
+.toast.show{opacity:1}
+.empty{color:#7f9ab3;text-align:center;padding:22px;font-size:13px}
+.foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">漢宇建設 · 案場修繕管理</div>
+      <h1>修繕進度追蹤</h1>
+      <div class="sub" id="subLine"></div>
+    </div>
+    <div class="tabs" id="bTabs"></div>
+  </header>
+
+  <div class="viewTabs" id="viewTabs">
+    <button type="button" data-v="rec" class="on">進度記錄</button>
+    <button type="button" data-v="st">完成狀況</button>
+  </div>
+
+  <!-- 進度記錄 -->
+  <div id="vRec">
+    <div class="panel">
+      <div class="row">
+        <span class="flabel">樓層</span><select id="selFl"></select>
+        <span class="flabel">戶別</span><select id="selU"></select>
+        <span class="flabel">日期</span><input type="date" id="selDate">
+        <span class="flabel">記錄人</span><input id="who" maxlength="10" placeholder="姓名" style="width:100px">
+      </div>
+    </div>
+    <div class="panel">
+      <h2 id="roomTitle">選擇房間</h2>
+      <div class="rooms" id="rooms"></div>
+      <div class="legend" id="legend"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="selAll">全選 / 取消</button>
+        <span style="flex:1"></span>
+        <span class="hint" id="selTxt">點房間可多選，再按「記一筆」</span>
+        <button class="btn primary" id="goRec" disabled style="font-size:15px;padding:10px 18px">＋ 記一筆</button>
+      </div>
+    </div>
+    <div class="listRow">
+      <section class="panel">
+        <div class="row" style="margin-bottom:6px">
+          <h2 style="margin:0">紀錄清單 <span class="n" id="listN"></span></h2>
+          <span style="flex:1"></span>
+          <select id="listScope"><option value="day">只看所選日期</option><option value="unit">只看這一戶</option><option value="all">全部</option></select>
+        </div>
+        <div style="overflow-x:auto">
+          <table><thead><tr><th>日期</th><th>樓層</th><th>戶</th><th>房間</th><th>工序</th><th>備註</th><th>人</th></tr></thead><tbody id="listBody"></tbody></table>
+        </div>
+      </section>
+      <aside class="panel dc">
+        <h2>今日工數</h2>
+        <div class="d" id="dcDate"></div>
+        <div id="dcRows"></div>
+      </aside>
+    </div>
+    <div class="foot">
+      <button class="btn primary" id="btnCsv">匯出記錄 CSV</button>
+      <button class="btn" id="btnCopy">複製今日回報</button>
+      <button class="btn" id="btnBackup">備份（JSON）</button>
+      <button class="btn" id="btnRestore">還原備份</button>
+      <input type="file" id="fileRestore" accept="application/json" style="display:none">
+      <button class="btn" id="btnCfg">⚙ 棟別／工序設定</button>
+    </div>
+  </div>
+
+  <!-- 完成狀況 -->
+  <div id="vSt" style="display:none">
+    <div class="panel">
+      <div class="big"><b id="allPct">0%</b><span class="hint" id="allTxt"></span></div>
+      <div class="pbar" id="allBar"></div>
+      <div class="legend" id="legend2"></div>
+    </div>
+    <div class="panel">
+      <h2>各戶總覽 <span class="n">（點選查看房間）</span></h2>
+      <div class="stGrid" id="stGrid"></div>
+    </div>
+    <div class="panel" id="detail" style="display:none"></div>
+    <div class="panel">
+      <h2>接下來可以安排</h2>
+      <div class="todo" id="todo"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 記錄 modal -->
+<div class="overlay" id="ovRec"><div class="modal">
+  <div class="mh"><h3 id="mTitle">新增紀錄</h3><button class="close" data-close>&times;</button></div>
+  <div class="mb">
+    <div class="ctx" id="mCtx"></div>
+    <div class="fr"><label>工序</label><div class="chipset" id="mSteps"></div></div>
+    <div class="fr"><label>日期</label><input type="date" id="mDate"></div>
+    <div class="fr"><label>記錄人</label><input id="mWho" maxlength="10"></div>
+    <div class="fr"><label>備註（選填）</label><textarea id="mNote" placeholder="例：牆面有裂縫需先處理…"></textarea></div>
+    <div class="fr"><label>照片（選填）</label><div class="photos" id="mPhotos"></div>
+      <input type="file" id="mFile" accept="image/*" multiple style="display:none">
+      <button class="btn ghost" id="mAddPh" type="button">＋ 加入照片</button></div>
+    <div class="err" id="mErr"></div>
+  </div>
+  <div class="mf"><button class="btn danger" id="mDel" style="display:none">刪除</button><span style="flex:1"></span>
+    <button class="btn ghost" data-close>取消</button><button class="btn primary" id="mSave">儲存</button></div>
+</div></div>
+
+<!-- 設定 modal -->
+<div class="overlay" id="ovCfg"><div class="modal wide">
+  <div class="mh"><h3>棟別／房間／工序設定</h3><button class="close" data-close>&times;</button></div>
+  <div class="mb">
+    <div class="fr"><label>棟別（每行一棟：名稱｜樓層範圍｜戶別）</label>
+      <textarea id="cB" style="min-height:90px;font-family:monospace" placeholder="A棟|2-15|A,B,C,D"></textarea>
+      <div class="hint">樓層可寫 1-12、B1,1-5；戶別用逗號分隔。</div></div>
+    <div class="fr"><label>房間（逗號分隔，每戶共用）</label><textarea id="cR" style="min-height:50px"></textarea></div>
+    <div class="fr"><label>工序（依施工順序，每行一道：名稱｜完成後建議間隔天數；最後一道代表「完成」）</label>
+      <textarea id="cS" style="min-height:140px;font-family:monospace"></textarea></div>
+    <div class="err" id="cErr"></div>
+    <div class="hint">修改工序名稱後，舊紀錄中找不到的工序會顯示為灰色。</div>
+    <button class="btn danger" id="btnWipe" type="button">🗑 清除全部紀錄與照片</button>
+  </div>
+  <div class="mf"><span></span><span><button class="btn ghost" data-close>取消</button> <button class="btn primary" id="cSave">儲存設定</button></span></div>
+</div></div>
+
+<div class="overlay" id="ovPv"><div style="position:relative"><button class="btn" data-close style="position:absolute;right:6px;top:6px">✕</button><img id="pvImg" alt=""></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const KEY='hanyu-progress-v1';
+const PAL=['#8d99a6','#e63946','#f4a300','#f2d43d','#4aa3e0','#9b6fd0','#a9825a','#e07ab0','#2fb5a8'];
+const DONE='#3fb26b';
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const today=()=>ymd(new Date());
+const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
+const addDays=(s,n)=>{const d=P(s);d.setDate(d.getDate()+n);return ymd(d)};
+const dayDiff=(a,b)=>Math.round((P(b)-P(a))/864e5);
+const md=s=>{const a=(s||'').split('-');return a.length===3?(+a[1])+'/'+(+a[2]):s};
+const DEF={
+  cfg:{
+    buildings:[{name:'A棟',floors:'2-15',units:'A,B,C,D'},{name:'B棟',floors:'2-15',units:'E,F,G,H'}],
+    rooms:['客廳','餐廳','主臥','次臥','廚房','浴室','陽台'],
+    steps:[{n:'現況檢查',w:1},{n:'打石拆除',w:1},{n:'防水處理',w:2},{n:'泥作補平',w:2},{n:'油漆粉刷',w:1},{n:'清潔',w:1},{n:'驗收完成',w:0}]
+  },
+  recs:[],who:''
+};
+let D=load(),view='rec',bi=0,selFl='',selU='',selRooms=new Set(),stSel=null,ctx=null;
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.cfg&&d.recs)return d}catch(e){}return JSON.parse(JSON.stringify(DEF))}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(D));return true}catch(e){toast('儲存空間不足');return false}}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),1800)}
+
+/* ---------- 照片 (IndexedDB) ---------- */
+const mem={};
+const idb=new Promise(res=>{try{const r=indexedDB.open('hanyu-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('p');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});
+async function phPut(id,d){mem[id]=d;const db=await idb;if(!db)return;return new Promise(r=>{const t=db.transaction('p','readwrite');t.objectStore('p').put(d,id);t.oncomplete=t.onerror=()=>r()})}
+async function phGet(id){if(mem[id])return mem[id];const db=await idb;if(!db)return null;return new Promise(r=>{const q=db.transaction('p').objectStore('p').get(id);q.onsuccess=()=>{if(q.result)mem[id]=q.result;r(q.result||null)};q.onerror=()=>r(null)})}
+async function phDel(id){delete mem[id];const db=await idb;if(!db)return;db.transaction('p','readwrite').objectStore('p').delete(id)}
+async function phClear(){for(const k in mem)delete mem[k];const db=await idb;if(db)db.transaction('p','readwrite').objectStore('p').clear()}
+function shrink(f){return new Promise((res,rej)=>{const u=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{const s=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.7))};im.onerror=rej;im.src=u})}
+
+/* ---------- 設定衍生 ---------- */
+const B=()=>D.cfg.buildings[bi]||D.cfg.buildings[0];
+const steps=()=>D.cfg.steps;
+const stIdx=n=>steps().findIndex(s=>s.n===n);
+const lastIdx=()=>steps().length-1;
+function stColor(i){return i<0?'#8d99a6':i===lastIdx()?DONE:PAL[i%PAL.length]}
+function floorsOf(b){const out=[];String(b.floors).split(/[,，]/).map(s=>s.trim()).filter(Boolean).forEach(t=>{
+  const m=t.match(/^(\d+)\s*-\s*(\d+)$/);
+  if(m){let a=+m[1],z=+m[2];if(a>z)[a,z]=[z,a];for(let i=a;i<=z;i++)out.push(i+'F')}
+  else out.push(/^\d+$/.test(t)?t+'F':t)});return out}
+const unitsOf=b=>String(b.units).split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+const rk=(b,f,u,r)=>[b,f,u,r].join('|');
+
+/* ---------- 房間狀態 ---------- */
+function index(){const m={};D.recs.forEach(r=>{(m[rk(r.b,r.f,r.u,r.r)]=m[rk(r.b,r.f,r.u,r.r)]||[]).push(r)});
+  Object.values(m).forEach(l=>l.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||stIdx(a.s)-stIdx(b.s)||(a.t||0)-(b.t||0)));return m}
+function status(list){
+  if(!list||!list.length)return{i:-1,sn:'未開始',last:null};
+  const e=list[list.length-1],i=stIdx(e.s);
+  const o={i,sn:e.s,last:e,done:i===lastIdx()};
+  if(i>=0&&i<lastIdx()){const w=steps()[i].w||0;let d=addDays(e.date,w);if(P(d).getDay()===0)d=addDays(d,1);
+    o.next=steps()[i+1].n;o.nextDate=d}
+  return o}
+function suggested(list){const s=status(list);return s.i<0?0:Math.min(s.i+1,lastIdx())}
+function roomsOfUnit(idx,b,f,u){return D.cfg.rooms.map(r=>({name:r,k:rk(b,f,u,r),...status(idx[rk(b,f,u,r)])}))}
+
+/* ---------- 渲染：頭部 ---------- */
+function renderHead(){
+  if(bi>=D.cfg.buildings.length)bi=0;
+  $('#bTabs').innerHTML=D.cfg.buildings.map((b,i)=>`<button data-i="${i}" class="${i===bi?'active':''}">${esc(b.name)}</button>`).join('');
+  const total=totalRooms(),done=doneRooms();
+  $('#subLine').textContent=`全案 ${D.cfg.buildings.length} 棟｜${total} 間房間｜已完成 ${done} 間`;
+}
+function totalRooms(){return D.cfg.buildings.reduce((a,b)=>a+floorsOf(b).length*unitsOf(b).length*D.cfg.rooms.length,0)}
+function doneRooms(){const idx=index();let n=0;D.cfg.buildings.forEach(b=>floorsOf(b).forEach(f=>unitsOf(b).forEach(u=>D.cfg.rooms.forEach(r=>{if(status(idx[rk(b.name,f,u,r)]).done)n++}))));return n}
+
+function legendHtml(){return [{n:'未開始',c:'#fff'},...steps().map((s,i)=>({n:s.n,c:stColor(i)}))].map(o=>`<span><i style="background:${o.c}"></i>${esc(o.n)}</span>`).join('')}
+
+/* ---------- 進度記錄 ---------- */
+function renderSelectors(){
+  const b=B(),fl=floorsOf(b).slice().reverse(),us=unitsOf(b);
+  if(!fl.includes(selFl))selFl=fl[0]||'';
+  if(!us.includes(selU))selU=us[0]||'';
+  $('#selFl').innerHTML=fl.map(f=>`<option${f===selFl?' selected':''}>${esc(f)}</option>`).join('');
+  $('#selU').innerHTML=us.map(u=>`<option${u===selU?' selected':''}>${esc(u)}</option>`).join('');
+}
+function renderRec(){
+  renderSelectors();
+  const b=B(),idx=index();
+  $('#roomTitle').textContent=`${b.name} ${selFl} ${selU}戶`;
+  const rs=roomsOfUnit(idx,b.name,selFl,selU);
+  $('#rooms').innerHTML=rs.map(r=>{
+    const c=stColor(r.i);
+    return `<div class="room${selRooms.has(r.name)?' sel':''}" data-r="${esc(r.name)}" style="background:${r.i<0?'#fff':c}"><b>${esc(r.name)}</b><span>${esc(r.sn)}</span></div>`}).join('');
+  $('#legend').innerHTML=legendHtml();
+  $('#goRec').disabled=!selRooms.size;
+  $('#selTxt').textContent=selRooms.size?`已選 ${selRooms.size} 間`:'點房間可多選，再按「記一筆」';
+  renderList();renderDaily();
+}
+function renderList(){
+  const scope=$('#listScope').value,date=$('#selDate').value,b=B().name;
+  let L=D.recs.filter(r=>r.b===b);
+  if(scope==='day')L=L.filter(r=>r.date===date);
+  else if(scope==='unit')L=L.filter(r=>r.f===selFl&&r.u===selU);
+  L=L.slice().sort((a,c)=>(c.date||'').localeCompare(a.date||'')||(c.t||0)-(a.t||0));
+  $('#listN').textContent=`(${L.length})`;
+  $('#listBody').innerHTML=L.length?L.slice(0,300).map(r=>`<tr class="clk" data-id="${r.id}"><td>${md(r.date)}</td><td>${esc(r.f)}</td><td>${esc(r.u)}</td><td>${esc(r.r)}</td><td><span class="tag" style="background:${stColor(stIdx(r.s))}">${esc(r.s)}</span></td><td>${esc(r.note||'')}${r.ph&&r.ph.length?` 📷${r.ph.length}`:''}</td><td>${esc(r.who||'')}</td></tr>`).join(''):`<tr><td colspan="7" class="empty">沒有紀錄</td></tr>`;
+}
+function renderDaily(){
+  const date=$('#selDate').value,L=D.recs.filter(r=>r.date===date);
+  $('#dcDate').textContent=`${md(date)}　共 ${L.length} 筆`;
+  const by={};L.forEach(r=>by[r.s]=(by[r.s]||0)+1);
+  const mx=Math.max(1,...Object.values(by));
+  let h=steps().filter(s=>by[s.n]).map(s=>`<div class="r"><span style="min-width:62px">${esc(s.n)}</span><div class="bar"><i style="width:${by[s.n]/mx*100}%;background:${stColor(stIdx(s.n))}"></i></div><b>${by[s.n]}</b></div>`).join('');
+  const who={};L.forEach(r=>{const w=r.who||'未填';who[w]=(who[w]||0)+1});
+  if(L.length)h+=`<div class="d" style="margin-top:12px">記錄人：${Object.entries(who).map(([k,v])=>esc(k)+' '+v).join('、')}</div>`;
+  $('#dcRows').innerHTML=h||'<div class="empty" style="padding:8px">今天還沒有紀錄</div>';
+}
+
+/* ---------- 完成狀況 ---------- */
+function renderSt(){
+  const idx=index(),b=B(),fl=floorsOf(b).slice().reverse(),us=unitsOf(b);
+  // 全案統計（本棟）
+  const cnt=new Array(steps().length+1).fill(0);let tot=0;
+  fl.forEach(f=>us.forEach(u=>D.cfg.rooms.forEach(r=>{const s=status(idx[rk(b.name,f,u,r)]);cnt[s.i+1]++;tot++})));
+  const dn=cnt[steps().length];
+  $('#allPct').textContent=(tot?Math.round(dn/tot*100):0)+'%';
+  $('#allTxt').textContent=`${b.name}：${dn} / ${tot} 間已完成`;
+  $('#allBar').innerHTML=[...cnt].reverse().map((n,k)=>{const i=steps().length-1-k;return n?`<i style="flex:${n};background:${i<0?'#fff':stColor(i)}" title="${i<0?'未開始':esc(steps()[i].n)} ${n}"></i>`:''}).join('');
+  $('#legend2').innerHTML=legendHtml();
+  // 格子
+  $('#stGrid').style.gridTemplateColumns=`44px repeat(${us.length},minmax(0,1fr))`;
+  let h='<div></div>'+us.map(u=>`<div class="stHead">${esc(u)}戶</div>`).join('');
+  fl.forEach(f=>{h+=`<div class="stFl">${esc(f)}</div>`;us.forEach(u=>{
+    const rs=roomsOfUnit(idx,b.name,f,u),d=rs.filter(r=>r.done).length,started=rs.filter(r=>r.i>=0).length;
+    const parts=[...Array(steps().length+1).keys()].reverse().map(k=>({i:k-1,n:rs.filter(r=>r.i===k-1).length})).filter(o=>o.n);
+    const worst=rs.some(r=>r.next&&r.nextDate<today());
+    h+=`<div class="stCell${stSel&&stSel.f===f&&stSel.u===u?' on':''}" data-f="${esc(f)}" data-u="${esc(u)}" style="${d===rs.length?'background:#cdeed8':''}">
+      <div class="l1">${d===rs.length?'✓ 完成':started?Math.round(d/rs.length*100)+'%':'—'}</div>
+      <div class="strip">${parts.map(o=>`<i style="flex:${o.n};background:${o.i<0?'#fff':stColor(o.i)}"></i>`).join('')}</div>
+      <div class="l2">${started?`${d}/${rs.length} 間`:'未開始'}${worst?' <span class="late">⚠</span>':''}</div></div>`})});
+  $('#stGrid').innerHTML=h;
+  renderDetail(idx);renderTodo(idx);
+}
+function renderDetail(idx){
+  const el=$('#detail');
+  if(!stSel){el.style.display='none';return}
+  const b=B(),rs=roomsOfUnit(idx,b.name,stSel.f,stSel.u);el.style.display='';
+  el.innerHTML=`<h2>${esc(b.name)} ${esc(stSel.f)} ${esc(stSel.u)}戶</h2><div style="overflow-x:auto"><table><thead><tr><th>房間</th><th>目前工序</th><th>日期</th><th>下一步（建議日期）</th><th></th></tr></thead><tbody>`+
+  rs.map(r=>`<tr><td>${esc(r.name)}</td><td><span class="tag" style="background:${r.i<0?'#fff':stColor(r.i)}">${esc(r.sn)}</span></td><td>${r.last?md(r.last.date):''}</td><td>${r.next?`${esc(r.next)}　<span class="${r.nextDate<today()?'late':''}">${md(r.nextDate)}${r.nextDate<today()?'（已逾）':''}</span>`:r.done?'—':'第一道：'+esc(steps()[0].n)}</td><td><button class="btn" data-go="${esc(r.name)}">記一筆</button></td></tr>`).join('')+`</tbody></table></div>`;
+}
+function renderTodo(idx){
+  const b=B(),g={};
+  floorsOf(b).forEach(f=>unitsOf(b).forEach(u=>D.cfg.rooms.forEach(r=>{const s=status(idx[rk(b.name,f,u,r)]);
+    if(s.next){(g[s.next+'|'+s.nextDate]=g[s.next+'|'+s.nextDate]||[]).push(`${f}${u}${r}`)}})));
+  const ks=Object.keys(g).sort((a,c)=>a.split('|')[1].localeCompare(c.split('|')[1]));
+  $('#todo').innerHTML=ks.length?ks.slice(0,40).map(k=>{const [n,d]=k.split('|'),late=d<today();
+    return `<div class="g"><b>${esc(n)}</b>　<span class="${late?'late':''}">${md(d)}${late?`（已逾 ${dayDiff(d,today())} 天）`:d===today()?'（今天）':''}</span><br><span class="hint">${g[k].map(esc).join('、')}</span></div>`}).join(''):'<div class="empty">目前沒有待安排的工序</div>';
+}
+
+/* ---------- 記錄 modal ---------- */
+function openRec(rooms,editId){
+  ctx={rooms,editId,step:null,ph:[]};
+  const b=B().name;
+  let rec=null;
+  if(editId){rec=D.recs.find(r=>r.id===editId);if(!rec)return;ctx.step=rec.s;ctx.ph=(rec.ph||[]).slice()}
+  else{const idx=index();const sg=rooms.map(r=>suggested(idx[rk(b,selFl,selU,r)]));ctx.step=steps()[Math.min(...sg)].n}
+  $('#mTitle').textContent=editId?'編輯紀錄':'新增紀錄'+(rooms.length>1?`（${rooms.length} 間）`:'');
+  $('#mCtx').textContent=editId?`${rec.b} ${rec.f} ${rec.u}戶　${rec.r}`:`${b} ${selFl} ${selU}戶　${rooms.join('、')}`;
+  $('#mDate').value=rec?rec.date:$('#selDate').value;
+  $('#mWho').value=rec?rec.who||'':D.who||'';
+  $('#mNote').value=rec?rec.note||'':'';
+  $('#mDel').style.display=editId?'':'none';$('#mErr').textContent='';
+  drawSteps();drawPh();$('#ovRec').classList.add('show');
+}
+function drawSteps(){$('#mSteps').innerHTML=steps().map((s,i)=>`<div class="chip${s.n===ctx.step?' on':''}" data-s="${esc(s.n)}">${esc(s.n)}</div>`).join('')}
+async function drawPh(){
+  const el=$('#mPhotos');el.innerHTML=ctx.ph.map(id=>`<div class="ph" data-id="${id}"><img alt=""><button data-rm="${id}">×</button></div>`).join('');
+  for(const id of ctx.ph){const d=await phGet(id);const im=el.querySelector(`[data-id="${id}"] img`);if(im&&d)im.src=d}
+}
+$('#mSteps').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;ctx.step=c.dataset.s;drawSteps()};
+$('#mAddPh').onclick=()=>$('#mFile').click();
+$('#mFile').onchange=async e=>{
+  for(const f of e.target.files){try{const id='p'+Date.now()+Math.random().toString(36).slice(2,6);await phPut(id,await shrink(f));ctx.ph.push(id)}catch(_){toast('無法讀取圖片')}}
+  e.target.value='';drawPh()};
+$('#mPhotos').onclick=async e=>{
+  const rm=e.target.dataset.rm;if(rm){ctx.ph=ctx.ph.filter(x=>x!==rm);drawPh();return}
+  if(e.target.tagName==='IMG'&&e.target.src){$('#pvImg').src=e.target.src;$('#ovPv').classList.add('show')}};
+$('#mSave').onclick=()=>{
+  const date=$('#mDate').value;if(!date){$('#mErr').textContent='請選擇日期';return}
+  if(!ctx.step){$('#mErr').textContent='請選擇工序';return}
+  const who=$('#mWho').value.trim(),note=$('#mNote').value.trim();D.who=who;
+  if(ctx.editId){const r=D.recs.find(x=>x.id===ctx.editId);
+    const gone=(r.ph||[]).filter(x=>!ctx.ph.includes(x));
+    Object.assign(r,{s:ctx.step,date,who,note,ph:ctx.ph.slice()});gone.forEach(g=>{if(!D.recs.some(o=>o!==r&&(o.ph||[]).includes(g)))phDel(g)})}
+  else ctx.rooms.forEach((room,k)=>D.recs.push({id:'r'+Date.now()+k+Math.random().toString(36).slice(2,5),t:Date.now()+k,b:B().name,f:selFl,u:selU,r:room,s:ctx.step,date,who,note,ph:ctx.ph.slice()}));
+  if(!save())return;
+  if(!ctx.editId){selRooms.clear();$('#selDate').value=date}
+  closeAll();renderAll();toast('已儲存')};
+$('#mDel').onclick=()=>{
+  if(!confirm('確定刪除這筆紀錄？'))return;
+  const r=D.recs.find(x=>x.id===ctx.editId);D.recs=D.recs.filter(x=>x!==r);
+  (r.ph||[]).forEach(g=>{if(!D.recs.some(o=>(o.ph||[]).includes(g)))phDel(g)});
+  save();closeAll();renderAll()};
+function closeAll(){document.querySelectorAll('.overlay').forEach(o=>o.classList.remove('show'))}
+document.addEventListener('click',e=>{if(e.target.matches('[data-close]')||e.target.classList.contains('overlay'))closeAll()});
+
+/* ---------- 設定 ---------- */
+$('#btnCfg').onclick=()=>{
+  $('#cB').value=D.cfg.buildings.map(b=>`${b.name}|${b.floors}|${b.units}`).join('\n');
+  $('#cR').value=D.cfg.rooms.join(',');
+  $('#cS').value=D.cfg.steps.map(s=>`${s.n}|${s.w}`).join('\n');
+  $('#cErr').textContent='';$('#ovCfg').classList.add('show')};
+$('#cSave').onclick=()=>{
+  const bs=$('#cB').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(/[|｜]/).map(x=>x.trim());return{name:p[0],floors:p[1]||'1',units:p[2]||'A'}});
+  const rooms=$('#cR').value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);
+  const st=$('#cS').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(/[|｜]/).map(x=>x.trim());return{n:p[0],w:Math.max(0,parseInt(p[1])||0)}});
+  const err=m=>{$('#cErr').textContent=m};
+  if(!bs.length||bs.some(b=>!b.name))return err('請至少設定一棟，且每行要有名稱');
+  if(new Set(bs.map(b=>b.name)).size!==bs.length)return err('棟別名稱不可重複');
+  if(!rooms.length||new Set(rooms).size!==rooms.length)return err('房間至少一間且不可重複');
+  if(st.length<2||new Set(st.map(s=>s.n)).size!==st.length)return err('工序至少兩道且不可重複');
+  D.cfg={buildings:bs,rooms,steps:st};bi=0;selRooms.clear();stSel=null;save();closeAll();renderAll();toast('已更新設定')};
+$('#btnWipe').onclick=async()=>{
+  if(!confirm('確定清除全部紀錄與照片？此動作無法復原，建議先備份。'))return;
+  D.recs=[];await phClear();save();closeAll();renderAll();toast('已清除')};
+
+/* ---------- 輸出 / 備份 ---------- */
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
+$('#btnCsv').onclick=()=>{
+  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const rows=D.recs.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.t-b.t).map(r=>[r.date,r.b,r.f,r.u,r.r,r.s,r.who,r.note,(r.ph||[]).length].map(q).join(','));
+  download(`漢宇建設修繕紀錄_${today()}.csv`,'\ufeff'+[['日期','棟別','樓層','戶別','房間','工序','記錄人','備註','照片數'].map(q).join(','),...rows].join('\n'),'text/csv')};
+$('#btnCopy').onclick=async()=>{
+  const date=$('#selDate').value,L=D.recs.filter(r=>r.date===date);
+  let o=`【漢宇建設 修繕進度回報】${date.replace(/-/g,'/')}\n共 ${L.length} 筆\n`;
+  const g={};L.forEach(r=>{const k=`${r.b} ${r.f}${r.u}戶`;(g[k]=g[k]||[]).push(`${r.r}（${r.s}）`)});
+  Object.keys(g).forEach(k=>o+=`\n${k}：${g[k].join('、')}`);
+  o+=`\n\n全案完成 ${doneRooms()} / ${totalRooms()} 間`;
+  try{await navigator.clipboard.writeText(o);toast('已複製今日回報 ✓')}catch(e){toast('複製失敗')}};
+$('#btnBackup').onclick=()=>download(`漢宇建設修繕備份_${today()}.json`,JSON.stringify({cfg:D.cfg,recs:D.recs,who:D.who}),'application/json');
+$('#btnRestore').onclick=()=>$('#fileRestore').click();
+$('#fileRestore').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const d=JSON.parse(await f.text());if(!d.cfg||!Array.isArray(d.recs))throw 0;
+    if(!confirm(`將以備份取代目前資料（備份內有 ${d.recs.length} 筆紀錄；備份不含照片）。繼續？`))return;
+    D={cfg:d.cfg,recs:d.recs.map(r=>({...r,ph:[]})),who:d.who||''};save();renderAll();toast('已還原')}catch(_){toast('備份檔格式不正確')}};
+
+/* ---------- 事件 ---------- */
+$('#bTabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;bi=+b.dataset.i;selRooms.clear();stSel=null;renderAll()};
+$('#viewTabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;
+  document.querySelectorAll('#viewTabs button').forEach(x=>x.classList.toggle('on',x===b));
+  $('#vRec').style.display=view==='rec'?'':'none';$('#vSt').style.display=view==='st'?'':'none';renderAll()};
+$('#selFl').onchange=()=>{selFl=$('#selFl').value;selRooms.clear();renderRec()};
+$('#selU').onchange=()=>{selU=$('#selU').value;selRooms.clear();renderRec()};
+$('#selDate').onchange=renderRec;$('#listScope').onchange=renderList;
+$('#who').oninput=()=>{D.who=$('#who').value;save()};
+$('#rooms').onclick=e=>{const r=e.target.closest('.room');if(!r)return;const n=r.dataset.r;selRooms.has(n)?selRooms.delete(n):selRooms.add(n);renderRec()};
+$('#selAll').onclick=()=>{selRooms.size===D.cfg.rooms.length?selRooms.clear():D.cfg.rooms.forEach(r=>selRooms.add(r));renderRec()};
+$('#goRec').onclick=()=>openRec(D.cfg.rooms.filter(r=>selRooms.has(r)));
+$('#listBody').onclick=e=>{const t=e.target.closest('tr[data-id]');if(t)openRec([],t.dataset.id)};
+$('#stGrid').onclick=e=>{const c=e.target.closest('.stCell');if(!c)return;
+  stSel=stSel&&stSel.f===c.dataset.f&&stSel.u===c.dataset.u?null:{f:c.dataset.f,u:c.dataset.u};renderSt()};
+$('#detail').onclick=e=>{const g=e.target.dataset.go;if(!g)return;
+  selFl=stSel.f;selU=stSel.u;selRooms=new Set([g]);openRec([g])};
+
+function renderAll(){renderHead();if(view==='rec')renderRec();else renderSt()}
+$('#selDate').value=today();$('#who').value=D.who||'';
+renderAll();
+</script>
+</body>
+</html>
