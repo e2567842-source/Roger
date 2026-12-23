@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>漢宇建設-溝背段 平面圖照片標註</title>
-<meta name="claude:search" content="漢宇建設-溝背段 A棟、B棟平面圖互動標註工具。點擊平面圖任何位置新增標記，可上傳多張照片並加上註解；支援縮放、拖曳、匯出/匯入 JSON，資料存於瀏覽器。">
+<meta name="claude:search" content="漢宇建設-溝背段 A棟、B棟平面圖互動標註工具。點擊平面圖任何位置新增標記，可上傳多張照片並加上註解；支援縮放、拖曳、匯出/匯入 JSON，標記與照片存於雲端，可下載備份。">
 <style>
 :root{--bg:#f3f4f6;--card:#fff;--ink:#1f2937;--mute:#6b7280;--line:#e5e7eb;--pri:#2563eb;--bad:#dc2626;--stage:#e9ebef}
 @media(prefers-color-scheme:dark){:root{--bg:#0f1217;--card:#1a1e26;--ink:#e5e7eb;--mute:#9ca3af;--line:#2d333d;--pri:#60a5fa;--stage:#0b0d11}}
@@ -20,6 +20,7 @@ header h1 small{font-weight:400;color:var(--mute);margin-left:8px;font-size:12px
 .btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}
 .btn.bad{color:var(--bad)}
 .btn.on{border-color:var(--pri);color:var(--pri)}
+.sync{font:inherit;font-size:12px;border:0;background:none;color:var(--mute);cursor:pointer;padding:5px 4px}.sync.ok{color:#16a34a}.sync.bad{color:var(--bad)}
 #app{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
 @media(max-width:820px){#app{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,46%)}}
 #vp{position:relative;overflow:hidden;background:var(--stage);touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
@@ -90,7 +91,8 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
 <header>
   <h1>漢宇建設-溝背段<small>點平面圖新增標記，點標記即可隨時修改</small></h1>
   <div class="seg"><button id="pA" class="btn">A棟</button><button id="pB" class="btn">B棟</button></div>
-  <button class="btn" id="bExp">匯出</button>
+  <button class="sync" id="sync">載入中…</button>
+  <button class="btn" id="bExp">匯出備份</button>
   <button class="btn" id="bImp">匯入</button>
   <button class="btn bad" id="bClr">清除此棟</button>
 </header>
@@ -149,8 +151,123 @@ const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB,1);r.onupgradene
 async function load(){try{const d=await idb();return await new Promise(r=>{const q=d.transaction('kv').objectStore('kv').get(KEY);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}}
 let st;
 function snap(){data[cur]={pins,nextNo};return{v:2,cur,plans:data}}
-function save(){clearTimeout(st);st=setTimeout(async()=>{try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put(snap(),KEY)}catch(e){toast('無法儲存：'+e.message)}},300)}
+function saveLocal(){clearTimeout(st);st=setTimeout(async()=>{try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put({...snap(),dels},KEY)}catch(e){if(!cdb)toast('無法儲存：'+e.message)}},300)}
+function save(){saveLocal();schedule()}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2200)}
+
+/* ---------- cloud sync (claude.ai db + assets); IndexedDB stays as the local copy ---------- */
+let cdb=null,assets=null,dels={},ready=false,readOnly=false,pushing=false,again=false,pt,retry=0,photoErr='';
+const gone=[];const seen=new Set(),busy=new Set();
+const chip=$('#sync');
+function status(t,c,title){chip.textContent=t;chip.className='sync '+(c||'');chip.title=title||''}
+const allPins=()=>{snap();return ['A','B'].flatMap(k=>data[k].pins.map(p=>[k,p]))};
+const num=v=>typeof v==='number'&&isFinite(v)?Math.min(1,Math.max(0,v)):.5;
+const body=(k,p)=>({plan:k,no:p.no,label:p.label||'',x:p.x,y:p.y,note:p.note||'',color:p.color,photos:p.photos.filter(h=>h.aid).map(h=>({id:h.aid,cap:h.cap||''}))});
+function norm(d){return{plan:d.plan==='B'?'B':'A',no:Number.isInteger(d.no)?d.no:0,label:String(d.label||'').slice(0,4),x:num(d.x),y:num(d.y),note:String(d.note||''),color:Object.hasOwn(COLORS,d.color)?d.color:'blue',photos:(Array.isArray(d.photos)?d.photos:[]).filter(h=>h&&typeof h.id==='string'&&h.id).map(h=>({id:h.id,cap:String(h.cap||'')}))}}
+const dirty=(k,p)=>JSON.stringify(body(k,p))!==p._s;
+const waiting=()=>allPins().reduce((n,[,p])=>n+p.photos.filter(h=>!h.aid).length,0);
+function drop(p){if(p._s||busy.has(p.id)||seen.has(p.id))dels[p.id]=p.photos.map(h=>h.aid).filter(Boolean)}
+function schedule(ms=900){if(!cdb||!ready||readOnly)return;clearTimeout(pt);pt=setTimeout(push,ms)}
+function toBlob(u){const i=u.indexOf(','),b=atob(u.slice(i+1)),a=new Uint8Array(b.length);for(let j=0;j<b.length;j++)a[j]=b.charCodeAt(j);return new Blob([a],{type:(u.slice(5,i).split(';')[0])||'image/jpeg'})}
+const exists=p=>data.A.pins.includes(p)||data.B.pins.includes(p);
+async function push(){
+  if(pushing){again=true;return}
+  pushing=true;again=false;photoErr='';let fail=null;
+  try{
+    for(const id of Object.keys(dels)){
+      status('刪除同步中…','work');
+      await cdb.doc('pins/'+id).delete();
+      if(assets)for(const a of dels[id]){try{await assets.delete(a)}catch(e){}}
+      seen.delete(id);delete dels[id];saveLocal();
+    }
+    for(const [k,p] of allPins()){
+      if(!exists(p))continue;
+      busy.add(p.id);
+      try{
+        for(const h of p.photos.slice()){
+          if(h.aid||!assets)continue;
+          status('照片上傳中（剩 '+waiting()+' 張）','work');
+          try{
+            const r=await assets.upload(toBlob(h.src));
+            if(exists(p)&&p.photos.includes(h)){h.aid=r.id;saveLocal()}
+            else try{await assets.delete(r.id)}catch(e){}
+          }catch(e){photoErr=(e&&e.message)||'上傳失敗'}
+        }
+        if(exists(p)&&dirty(k,p)){
+          status('同步中…','work');
+          const b=body(k,p);await cdb.doc('pins/'+p.id).set(b);
+          p._s=JSON.stringify(b);seen.add(p.id);saveLocal();
+        }
+      }finally{busy.delete(p.id)}
+    }
+    if(assets)for(const x of gone.splice(0)){if(x[0]._s&&x[0]._s.includes(x[1])){gone.push(x);continue}try{await assets.delete(x[1])}catch(e){}}
+    retry=0;
+  }catch(e){fail=e||{}}
+  pushing=false;
+  if(fail){
+    if(fail.code==='invalid_argument'){readOnly=true;status('唯讀：你的修改只存在本機','bad',fail.message);return}
+    if(fail.code==='quota_exceeded'){status('雲端空間已滿，未同步','bad',fail.message);return}
+    status('同步失敗，點此重試','bad',fail.message||'');
+    if(retry++<6)schedule(3000*retry);
+    return;
+  }
+  const w=waiting();
+  if(w)status(w+' 張照片未上傳'+(assets?'，點此重試':'（需編輯權限）'),'bad',photoErr);
+  else status('已同步雲端','ok');
+  if(again)schedule(200);
+}
+chip.onclick=()=>{if(cdb&&ready&&!readOnly){retry=0;push()}};
+function onRemote(q){
+  snap();let changed=false;const ids=new Set();
+  const first=!ready&&!q.metadata.fromCache;
+  q.docs.forEach(s=>{
+    ids.add(s.id);
+    if(busy.has(s.id)||dels[s.id]||s.metadata.hasPendingWrites)return;
+    const r=norm(s.data()||{}),js=JSON.stringify(r);
+    seen.add(s.id);
+    let k=['A','B'].find(k=>data[k].pins.some(p=>p.id===s.id)),p=k&&data[k].pins.find(p=>p.id===s.id);
+    if(p){
+      if(p._s===js)return;
+      if(p._s&&dirty(k,p))return;            /* unsent local edit wins */
+      if(!p._s&&q.metadata.fromCache)return;
+      if(k!==r.plan){data[k].pins.splice(data[k].pins.indexOf(p),1);data[r.plan].pins.push(p)}
+    }else{p={id:s.id,photos:[]};data[r.plan].pins.push(p)}
+    const old=p.photos;
+    p.no=r.no;p.label=r.label;p.x=r.x;p.y=r.y;p.note=r.note;p.color=r.color;
+    p.photos=r.photos.map(h=>{const o=old.find(x=>x.aid===h.id);if(o){o.cap=h.cap;return o}return{aid:h.id,cap:h.cap,src:'/_blob/'+encodeURIComponent(h.id)}}).concat(old.filter(h=>!h.aid));
+    p._s=js;changed=true;
+  });
+  if(!q.metadata.fromCache){
+    for(const k of ['A','B'])data[k].pins=data[k].pins.filter(p=>{
+      if(ids.has(p.id)||!seen.has(p.id)||busy.has(p.id)||dirty(k,p))return true;
+      seen.delete(p.id);changed=true;if(selId===p.id)selId=null;return false;
+    });
+  }
+  for(const k of ['A','B']){
+    const D=data[k];
+    if(first){ /* pins made on this device before cloud storage: avoid clashing numbers */
+      const used=new Set(D.pins.filter(p=>p._s).map(p=>p.no));let m=Math.max(0,...D.pins.map(p=>p.no));
+      D.pins.filter(p=>!p._s).forEach(p=>{if(used.has(p.no)){p.no=++m;changed=true}used.add(p.no)});
+    }
+    D.pins.sort((a,b)=>a.no-b.no);D.nextNo=Math.max(D.nextNo,1+Math.max(0,...D.pins.map(p=>p.no)));
+  }
+  pins=data[cur].pins;nextNo=data[cur].nextNo;
+  if(changed){
+    saveLocal();
+    const typing=$('#edit').contains(document.activeElement)&&/INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    renderPins();renderList();
+    if(!typing&&!$('#edit').hidden){if(selId)renderEdit();else tab('L')}
+  }
+  if(!q.metadata.fromCache){ready=true;clearTimeout(onRemote.t);if(!pushing)push()}
+}
+async function cloud(){
+  if(!window.claude||!window.claude.use){status('僅存本機','','此頁面不在 claude.ai 上開啟，資料只存在這個瀏覽器');return}
+  status('連線雲端…','work');
+  [cdb,assets]=await Promise.all([claude.use('db').catch(()=>null),claude.use('assets').catch(()=>null)]);
+  if(!cdb){status('僅存本機','bad','無法使用雲端儲存，請確認已登入 claude.ai');return}
+  onRemote.t=setTimeout(()=>{if(!ready)status('雲端尚未回應，暫存本機','bad')},10000);
+  cdb.collection('pins').onSnapshot(onRemote,e=>{clearTimeout(onRemote.t);ready=false;status('雲端連線中斷，請重新開啟頁面','bad',e&&e.message)});
+}
 
 /* ---------- view ---------- */
 function apply(){
@@ -314,15 +431,15 @@ function renderEdit(){
   p.photos.forEach((ph,i)=>{
     const d=document.createElement('div');d.className='ph-item';
     d.innerHTML='<img alt=""><button class="x" title="刪除照片">✕</button><input type="text" placeholder="照片註解…">';
-    const im=d.querySelector('img');im.src=ph.src;im.onclick=()=>lightbox(p,i);
+    const im=d.querySelector('img');im.src=ph.src;im.onclick=()=>lightbox(p,Math.max(0,p.photos.indexOf(ph)));
     const inp=d.querySelector('input');inp.value=ph.cap||'';inp.oninput=()=>{ph.cap=inp.value;save()};
-    d.querySelector('.x').onclick=async()=>{if(await ask('刪除照片','確定刪除這張照片？','刪除')){p.photos.splice(i,1);save();renderAll()}};
+    d.querySelector('.x').onclick=async()=>{if(await ask('刪除照片','確定刪除這張照片？','刪除')){const j=p.photos.indexOf(ph);if(j>=0)p.photos.splice(j,1);save();renderAll();if(ph.aid&&assets)gone.push([p,ph.aid])}};
     grid.appendChild(d);
   });
   const add=document.createElement('div');add.className='addph';add.innerHTML='＋ 新增照片<br>（可多選／拍照）';
   add.onclick=()=>{$('#fPh').value='';$('#fPh').click()};grid.appendChild(add);
   E.querySelector('#eDone').onclick=()=>{select(null)};
-  E.querySelector('#eDel').onclick=async()=>{if(await ask('刪除標記','刪除標記 '+lab(p)+' 及其全部照片？','刪除')){pins=pins.filter(q=>q!==p);selId=null;save();renderAll();tab('L')}};
+  E.querySelector('#eDel').onclick=async()=>{if(await ask('刪除標記','刪除標記 '+lab(p)+' 及其全部照片？','刪除')){drop(p);pins=pins.filter(q=>q.id!==p.id);selId=null;save();renderAll();tab('L')}};
   if(keepFocus)ta.focus();
 }
 $('#fPh').onchange=async e=>{
@@ -358,45 +475,69 @@ addEventListener('keydown',e=>{
 });
 
 /* ---------- header actions ---------- */
-function exportText(){return JSON.stringify(snap())}
+const blobUrl=b=>new Promise((r,j)=>{const f=new FileReader();f.onload=()=>r(f.result);f.onerror=j;f.readAsDataURL(b)});
+async function exportText(){
+  let miss=0;const plans={};snap();
+  for(const k of ['A','B']){
+    plans[k]={nextNo:data[k].nextNo,pins:[]};
+    for(const p of data[k].pins.slice()){
+      const photos=[];
+      for(const h of p.photos){
+        let src=h.src;
+        if(!src.startsWith('data:'))try{const r=await fetch(src);if(!r.ok)throw 0;src=await blobUrl(await r.blob());if(!src.startsWith('data:image/'))throw 0}catch(e){miss++;continue}
+        photos.push({src,cap:h.cap||''});
+      }
+      plans[k].pins.push({id:p.id,no:p.no,label:p.label||'',x:p.x,y:p.y,note:p.note,color:p.color,photos});
+    }
+  }
+  return{txt:JSON.stringify({v:2,cur,plans}),miss};
+}
 $('#bExp').onclick=async()=>{
-  const txt=exportText();const mb=(txt.length/1048576).toFixed(1);
-  const ta=document.createElement('textarea');ta.readOnly=true;ta.hidden=true;ta.value=txt;
-  await dlg({title:'匯出備份',msg:`A棟 ${data.A.pins.length} 個、B棟 ${data.B.pins.length} 個標記，約 ${mb} MB。\n按「複製」後，貼到記事本、雲端筆記或傳給自己保存；日後用「匯入」貼回即可還原。`,extra:ta,buttons:[
+  toast('準備備份檔…');
+  const {txt,miss}=await exportText();const d=new Date(),z=n=>String(n).padStart(2,'0');
+  const filename='溝背段標註備份_'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'_'+z(d.getHours())+z(d.getMinutes())+'.json';
+  const blob=new Blob([txt],{type:'application/json'});
+  await dlg({title:'匯出備份',msg:`A棟 ${data.A.pins.length} 個、B棟 ${data.B.pins.length} 個標記（含照片），約 ${(blob.size/1048576).toFixed(1)} MB。\n下載後請保留 .json 檔，日後用「匯入」選取該檔即可還原。`+(miss?`\n⚠ 有 ${miss} 張照片讀取失敗，不在這份備份中。`:''),buttons:[
     ['關閉',null],
-    ['複製',async b=>{
-      try{await navigator.clipboard.writeText(txt);toast('已複製全部標記');return null}
-      catch(e){ta.hidden=false;ta.select();b.textContent='請手動全選複製';return false}
-    },'pri',true]]});
+    ['下載備份檔',async()=>{
+      if(!window.claude){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return null}
+      const dl=await claude.use('downloads').catch(()=>null);
+      if(!dl){toast('此處無法下載，請改用電腦瀏覽器登入後開啟');return false}
+      try{await dl.save({filename,data:blob});toast('已交由瀏覽器下載');return null}
+      catch(e){toast(e&&e.code==='declined'?'已取消下載':e&&e.code==='host_unavailable'?'此 App 無法存檔，請改用瀏覽器開啟':'下載失敗：'+((e&&e.message)||''));return false}
+    },'pri']]});
 };
 $('#bImp').onclick=async()=>{
-  const ta=document.createElement('textarea');ta.placeholder='在此貼上先前複製的備份資料，或選擇 .json 檔';
-  const wrap=document.createElement('div');wrap.appendChild(ta);
+  const ta=document.createElement('textarea');ta.placeholder='或在此貼上備份文字（大量照片請用檔案）';let fileText='';
+  const wrap=document.createElement('div');
   const fi=document.createElement('input');fi.type='file';fi.accept='application/json,.json';
-  fi.onchange=async()=>{if(fi.files[0])ta.value=await fi.files[0].text()};wrap.appendChild(fi);
+  fi.style.cssText='display:block;margin-bottom:10px;max-width:100%';fi.onchange=async()=>{fileText=fi.files[0]?await fi.files[0].text():''};wrap.append(fi,ta);
   const run=mode=>()=>{
     try{
-      const d=JSON.parse(ta.value);
+      const d=JSON.parse(fileText||ta.value);
       const src=d.plans&&typeof d.plans==='object'?d.plans:(Array.isArray(d.pins)?{[cur]:d}:null);if(!src)throw 0;
-      const clean=a=>(Array.isArray(a)?a:[]).filter(p=>p&&typeof p.x==='number'&&typeof p.y==='number').map(p=>({id:uid(),no:0,label:String(p.label||'').slice(0,4),x:Math.min(1,Math.max(0,p.x)),y:Math.min(1,Math.max(0,p.y)),note:String(p.note||''),color:COLORS[p.color]?p.color:'blue',photos:(Array.isArray(p.photos)?p.photos:[]).filter(h=>h&&typeof h.src==='string'&&h.src.startsWith('data:image/')).map(h=>({src:h.src,cap:String(h.cap||'')}))}));
+      const clean=a=>(Array.isArray(a)?a:[]).filter(p=>p&&typeof p.x==='number'&&typeof p.y==='number').map(p=>({id:uid(),no:0,label:String(p.label||'').slice(0,4),x:Math.min(1,Math.max(0,p.x)),y:Math.min(1,Math.max(0,p.y)),note:String(p.note||''),color:Object.hasOwn(COLORS,p.color)?p.color:'blue',photos:(Array.isArray(p.photos)?p.photos:[]).filter(h=>h&&typeof h.src==='string'&&h.src.startsWith('data:image/')).map(h=>({src:h.src,cap:String(h.cap||'')}))}));
       snap();let n=0;
       for(const k of ['A','B']){
         if(!src[k])continue;const ok=clean(src[k].pins);n+=ok.length;const D=data[k];
-        if(mode==='replace'){D.pins=[];D.nextNo=1}
+        if(mode==='replace'){D.pins.forEach(drop);D.pins=[];D.nextNo=1}
         ok.forEach(p=>{p.no=D.nextNo++;D.pins.push(p)});
       }
       pins=data[cur].pins;nextNo=data[cur].nextNo;
       selId=null;save();renderAll();tab('L');toast('已匯入 '+n+' 個標記');return null;
-    }catch(err){toast('匯入失敗：資料格式不正確');return false}
+    }catch(err){toast('匯入失敗：備份內容不完整或格式不正確');return false}
   };
-  await dlg({title:'匯入備份',msg:'「取代」會清除備份中所含各棟的現有標記；「合併」會加在現有標記之後。',extra:wrap,buttons:[['取消',null],['合併',run('merge'),''],['取代',run('replace'),'bad']]});
+  await dlg({title:'匯入備份',msg:'選擇備份 .json 檔。「取代」會清除備份中所含各棟的現有標記（雲端也會刪除）；「合併」會加在現有標記之後。',extra:wrap,buttons:[['取消',null],['合併',run('merge'),''],['取代',run('replace'),'bad']]});
 };
-$('#bClr').onclick=async()=>{if(pins.length&&await ask('清除'+NAME[cur],'確定清除'+NAME[cur]+'的全部標記與照片？此動作無法復原（建議先匯出備份）。','清除')){pins=[];nextNo=1;selId=null;save();renderAll();tab('L')}};
+$('#bClr').onclick=async()=>{if(pins.length&&await ask('清除'+NAME[cur],'確定清除'+NAME[cur]+'的全部標記與照片？雲端資料也會一併刪除，其他人與其他裝置都會看不到，且無法復原（建議先匯出備份）。','清除')){pins.forEach(drop);pins=[];nextNo=1;selId=null;save();renderAll();tab('L')}};
 
 load().then(d=>{
+  if(d&&d.dels)dels=d.dels;
   if(d&&d.plans){for(const k of ['A','B'])if(d.plans[k]&&Array.isArray(d.plans[k].pins))data[k]={pins:d.plans[k].pins,nextNo:d.plans[k].nextNo||d.plans[k].pins.length+1};if(d.cur==='B')cur='B'}
   else if(d&&Array.isArray(d.pins)){data.B={pins:d.pins,nextNo:d.nextNo||d.pins.length+1};cur='B'} /* 舊版資料（B棟） */
   const k=cur;cur=k==='A'?'B':'A';pins=data[cur].pins;nextNo=data[cur].nextNo;showPlan(k);
+  allPins().forEach(([,p])=>{if(p._s)seen.add(p.id)});
+  cloud();
 });
 })();
 </script>
