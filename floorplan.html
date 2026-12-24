@@ -650,7 +650,7 @@ async function askName(){
   h.style.cssText='font-size:12px;color:var(--mute);margin-top:6px;overflow-wrap:anywhere';
   const show=()=>{h.textContent='存成：'+(i.value.trim()?cleanName(i.value):def)+'.zip'};i.oninput=show;show();w.append(i,h);
   i.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();md.querySelector('.bt .pri').click()}};
-  const p=dlg({title:'匯出檔名',msg:'可以修改檔名，壓縮檔和裡面的資料夾都會用這個名稱。',extra:w,buttons:[['取消',null],['匯出',()=>i.value.trim()?cleanName(i.value):def,'pri']]});
+  const p=dlg({title:'匯出檔名',msg:'可以修改檔名，壓縮檔、資料夾和 PDF 都會用這個名稱。',extra:w,buttons:[['取消',null],['匯出',()=>i.value.trim()?cleanName(i.value):def,'pri']]});
   if(!matchMedia('(pointer:coarse)').matches){i.focus();i.select()}
   return p;
 }
@@ -658,7 +658,7 @@ async function buildPack(fname){
   const {txt,miss}=await exportText();const d=JSON.parse(txt),now=new Date(),z=n=>String(n).padStart(2,'0');
   const name=fname?cleanName(fname):defaultName();
   const files=[];let photos=0;
-  files.push([name+'/標註報告.pdf',makePdf(await pdfPages(d,now.getFullYear()+'/'+z(now.getMonth()+1)+'/'+z(now.getDate())+' '+z(now.getHours())+':'+z(now.getMinutes())))]);
+  files.push([name+'/'+name+'.pdf',makePdf(await pdfPages(d,now.getFullYear()+'/'+z(now.getMonth()+1)+'/'+z(now.getDate())+' '+z(now.getHours())+':'+z(now.getMinutes())))]);
   for(const k of ['A','B'])for(const p of d.plans[k].pins)for(let i=0;i<p.photos.length;i++){
     const u=p.photos[i].src,ext=({'image/png':'png','image/webp':'webp','image/gif':'gif'})[u.slice(5,u.indexOf(';'))]||'jpg';
     files.push([name+'/照片/'+NAME[k]+'/'+NAME[k]+'_標記'+z(p.no)+(p.label?'_'+safe(p.label):'')+'_照片'+z(i+1)+'.'+ext,await dataBytes(u)]);photos++;
@@ -700,6 +700,7 @@ async function saveToDesktop(pack){
   return path;
 }
 /* ---------- phone -> computer export: a private request doc that the desktop app picks up ---------- */
+const BUILD=2; /* raise when the request format changes */
 let reqRef=null,handling=false,lastReq=null,dlgNo=0;
 const DEV=(()=>{try{return localStorage.dev||(localStorage.dev=uid())}catch(e){return uid()}})();
 const canSave=async()=>!!(desk&&desk.fs)&&await desk.permissions.state('full-access').catch(()=>'unavailable')==='granted';
@@ -709,7 +710,7 @@ async function linkUp(){
   if(!cdb)return;
   const u=await claude.use('user').catch(()=>null),id=u&&await u.id().catch(()=>null);
   if(!id)return;
-  reqRef=cdb.collection('data/users/'+id).doc('export');
+  reqRef=cdb.collection('data/users/'+id).doc('export-v2');
   await deskReady;
   if(!desk||!desk.fs)return;
   reqRef.onSnapshot(s=>{lastReq=s.exists?s.data():null;if(!s.metadata.fromCache)handle()},()=>{});
@@ -729,8 +730,9 @@ $('#bRecv').onclick=async()=>{
 async function handle(){
   const r=lastReq;
   if(handling||!r||!r.rid||!(r.status==='pending'||r.status==='blocked'||(r.status==='working'&&Date.now()-(r.t||0)>180000)))return;
+  if((r.build||0)>BUILD){toast('桌面 App 不是最新版，請關閉後重新開啟，才能接收手機匯出');return}
   handling=true;let retryIn=0;
-  const report=async o=>{const c=await reqRef.get();const d=c.exists&&c.data();if(d&&d.rid===r.rid)await reqRef.set({rid:r.rid,fname:String(r.fname||''),at:r.at||0,t:Date.now(),...o})};
+  const report=async o=>{const c=await reqRef.get();const d=c.exists&&c.data();if(d&&d.rid===r.rid)await reqRef.set({rid:r.rid,build:r.build||0,fname:String(r.fname||''),at:r.at||0,t:Date.now(),...o})};
   try{
     if(!await canSave()){if(r.status!=='blocked')await report({status:'blocked'});refreshRecv();toast('手機要求匯出，請按上方「啟用手機匯出存檔」');return}
     const a=await reqRef.acquire({holder:DEV,ttlMs:120000});
@@ -757,9 +759,9 @@ async function sendToPC(fname){
   try{
     for(let i=0;!synced()&&i<240;i++){say('先把標記和照片同步到雲端…\n（剩 '+waiting()+' 張照片）');if(i%20===0&&!pushing&&ready)push();await pause(500);if(!open&&!sent&&i>200)break}
     if(!synced()){say('還沒同步完成，無法傳到電腦。\n請確認網路後再試一次。',true);return}
-    await reqRef.set({rid,fname,status:'pending',at:Date.now(),t:Date.now()});sent=true;
+    await reqRef.set({rid,build:BUILD,fname,status:'pending',at:Date.now(),t:Date.now()});sent=true;
     say('已通知電腦，等待回應…');
-    const t=setTimeout(()=>{if(!ack&&!ended)say('電腦還沒有回應。\n請確認電腦已開機，並打開桌面 App「漢宇建設-溝背段 平面圖照片標註」。\n\n請求已保留，App 打開後會自動存檔，不用重按。')},20000);
+    const t=setTimeout(()=>{if(!ack&&!ended)say('電腦還沒有回應。\n請確認電腦已開機，並打開桌面 App「漢宇建設-溝背段 平面圖照片標註」。\n如果 App 已經開著，請關閉後重新開啟，更新到最新版。\n\n請求已保留，App 打開後會自動存檔，不用重按。')},20000);
     off=reqRef.onSnapshot(s=>{
       const d=s.exists?s.data():null;if(!d||d.rid!==rid||d.status==='pending')return;
       ack=true;clearTimeout(t);
@@ -796,7 +798,7 @@ async function exportHere(fname){
     try{const path=await saveToDesktop(pack);toast('已存到「案場圖片」：'+path.split(/[\\/]/).pop());desk.shell.showItemInFolder(path).catch(()=>{});return null}
     catch(e){const m=(e&&e.message)||'';b.disabled=false;toast(m.startsWith('EPERM')?'沒有存檔權限，請允許後再試':'存檔失敗：'+m);if(m.startsWith('EPERM'))desk.permissions.manage().catch(()=>{});return false}
   },'pri']);
-  await dlg({title:'匯出完成',msg:`${pack.count} 個標記、${pack.photos} 張照片，約 ${(pack.bytes.length/1048576).toFixed(1)} MB。\n壓縮檔內含：標註報告.pdf、照片資料夾、還原用備份.json。`+(pack.miss?`\n⚠ 有 ${pack.miss} 張照片讀取失敗，不在這份匯出中。`:'')+(inst==='available'||inst==='installed'?'\n用桌面 App 匯出，可直接存到桌面的「案場圖片」。':''),buttons:btns});
+  await dlg({title:'匯出完成',msg:`${pack.count} 個標記、${pack.photos} 張照片，約 ${(pack.bytes.length/1048576).toFixed(1)} MB。\n檔名：${pack.name}.zip\n內含：PDF 報告、照片資料夾、還原用備份.json。`+(pack.miss?`\n⚠ 有 ${pack.miss} 張照片讀取失敗，不在這份匯出中。`:'')+(inst==='available'||inst==='installed'?'\n用桌面 App 匯出，可直接存到桌面的「案場圖片」。':''),buttons:btns});
 }
 $('#bImp').onclick=async()=>{
   const ta=document.createElement('textarea');ta.placeholder='或在此貼上備份文字（大量照片請用檔案）';let fileText='';
