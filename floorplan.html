@@ -637,9 +637,26 @@ function makeZip(files,d){
   return join(out,len);
 }
 const safe=s=>s.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/[. ]+$/,'')||'_';
-async function buildPack(){
+function cleanName(s){
+  let n=safe(String(s||'').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().replace(/\.zip$/i,'').trim());
+  n=[...n].slice(0,80).join('').replace(/[. ]+$/,'');
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)?'_'+n:n;
+}
+function defaultName(){const d=new Date(),z=n=>String(n).padStart(2,'0');return '漢宇建設-溝背段_'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'_'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds())}
+/* resolves the chosen name, or null when cancelled */
+async function askName(){
+  const w=document.createElement('div'),i=document.createElement('input'),h=document.createElement('div'),def=defaultName();
+  i.type='text';i.id='fname';i.value=def;i.maxLength=80;i.setAttribute('aria-label','匯出檔名');i.enterKeyHint='done';
+  h.style.cssText='font-size:12px;color:var(--mute);margin-top:6px;overflow-wrap:anywhere';
+  const show=()=>{h.textContent='存成：'+(i.value.trim()?cleanName(i.value):def)+'.zip'};i.oninput=show;show();w.append(i,h);
+  i.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();md.querySelector('.bt .pri').click()}};
+  const p=dlg({title:'匯出檔名',msg:'可以修改檔名，壓縮檔和裡面的資料夾都會用這個名稱。',extra:w,buttons:[['取消',null],['匯出',()=>i.value.trim()?cleanName(i.value):def,'pri']]});
+  if(!matchMedia('(pointer:coarse)').matches){i.focus();i.select()}
+  return p;
+}
+async function buildPack(fname){
   const {txt,miss}=await exportText();const d=JSON.parse(txt),now=new Date(),z=n=>String(n).padStart(2,'0');
-  const day=now.getFullYear()+z(now.getMonth()+1)+z(now.getDate()),name='漢宇建設-溝背段_'+day+'_'+z(now.getHours())+z(now.getMinutes())+z(now.getSeconds());
+  const name=fname?cleanName(fname):defaultName();
   const files=[];let photos=0;
   files.push([name+'/標註報告.pdf',makePdf(await pdfPages(d,now.getFullYear()+'/'+z(now.getMonth()+1)+'/'+z(now.getDate())+' '+z(now.getHours())+':'+z(now.getMinutes())))]);
   for(const k of ['A','B'])for(const p of d.plans[k].pins)for(let i=0;i<p.photos.length;i++){
@@ -676,8 +693,10 @@ async function saveToDesktop(pack){
     const r=await desk.childProcess.exec('powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath(\'Desktop\')"');
     base=r.stdout.trim();if(r.code!==0||!base)throw Error('找不到桌面位置');
   }
-  const dir=base+sep+'案場圖片',path=dir+sep+pack.name+'.zip';
-  await desk.fs.mkdir(dir,{recursive:true});await desk.fs.writeFile(path,pack.bytes);
+  const dir=base+sep+'案場圖片';let path=dir+sep+pack.name+'.zip';
+  await desk.fs.mkdir(dir,{recursive:true});
+  for(let n=2;await desk.fs.exists(path);n++)path=dir+sep+pack.name+' ('+n+').zip'; /* never replace an earlier export */
+ await desk.fs.writeFile(path,pack.bytes);
   return path;
 }
 /* ---------- phone -> computer export: a private request doc that the desktop app picks up ---------- */
@@ -711,7 +730,7 @@ async function handle(){
   const r=lastReq;
   if(handling||!r||!r.rid||!(r.status==='pending'||r.status==='blocked'||(r.status==='working'&&Date.now()-(r.t||0)>180000)))return;
   handling=true;let retryIn=0;
-  const report=async o=>{const c=await reqRef.get();const d=c.exists&&c.data();if(d&&d.rid===r.rid)await reqRef.set({rid:r.rid,at:r.at||0,t:Date.now(),...o})};
+  const report=async o=>{const c=await reqRef.get();const d=c.exists&&c.data();if(d&&d.rid===r.rid)await reqRef.set({rid:r.rid,fname:String(r.fname||''),at:r.at||0,t:Date.now(),...o})};
   try{
     if(!await canSave()){if(r.status!=='blocked')await report({status:'blocked'});refreshRecv();toast('手機要求匯出，請按上方「啟用手機匯出存檔」');return}
     const a=await reqRef.acquire({holder:DEV,ttlMs:120000});
@@ -722,8 +741,8 @@ async function handle(){
       if(!ready)throw Error('電腦連不上雲端');
       onRemote(await cdb.collection('pins').get());
       if(!allPins().length)throw Error('沒有標記可以匯出');
-      const pack=await buildPack();await saveToDesktop(pack);
-      await report({status:'done',name:pack.name+'.zip',count:pack.count,photos:pack.photos,miss:pack.miss});
+      const pack=await buildPack(r.fname),path=await saveToDesktop(pack);
+      await report({status:'done',name:path.split(/[\\/]/).pop(),count:pack.count,photos:pack.photos,miss:pack.miss});
       toast('已收到手機匯出，存到桌面「案場圖片」');
     }catch(e){await report({status:'error',msg:String((e&&e.message)||'未知錯誤').slice(0,200)})}
     await reqRef.acquire({holder:DEV,ttlMs:1000}).catch(()=>{}); /* let the lease lapse */
@@ -731,14 +750,14 @@ async function handle(){
   finally{handling=false;if(retryIn)setTimeout(handle,retryIn);else if(lastReq&&lastReq.rid!==r.rid)handle()}
 }
 /* phone side */
-async function sendToPC(){
+async function sendToPC(fname){
   const my=++dlgNo,rid=uid();let open=true,sent=false,ended=false,off=null,ack=false;
   const say=(m,end)=>{if(end)ended=true;if(open&&my===dlgNo)md.querySelector('.msg').textContent=m;else if(end)toast(m.split('\n')[0])};
-  dlg({title:'存到電腦',msg:'準備中…',buttons:[['改存到手機',()=>{setTimeout(()=>exportHere(),0);return null}],['關閉',null,'pri']]}).then(()=>{open=false});
+  dlg({title:'存到電腦',msg:'準備中…',buttons:[['改存到手機',()=>{setTimeout(()=>exportHere(fname),0);return null}],['關閉',null,'pri']]}).then(()=>{open=false});
   try{
     for(let i=0;!synced()&&i<240;i++){say('先把標記和照片同步到雲端…\n（剩 '+waiting()+' 張照片）');if(i%20===0&&!pushing&&ready)push();await pause(500);if(!open&&!sent&&i>200)break}
     if(!synced()){say('還沒同步完成，無法傳到電腦。\n請確認網路後再試一次。',true);return}
-    await reqRef.set({rid,status:'pending',at:Date.now(),t:Date.now()});sent=true;
+    await reqRef.set({rid,fname,status:'pending',at:Date.now(),t:Date.now()});sent=true;
     say('已通知電腦，等待回應…');
     const t=setTimeout(()=>{if(!ack&&!ended)say('電腦還沒有回應。\n請確認電腦已開機，並打開桌面 App「漢宇建設-溝背段 平面圖照片標註」。\n\n請求已保留，App 打開後會自動存檔，不用重按。')},20000);
     off=reqRef.onSnapshot(s=>{
@@ -751,14 +770,15 @@ async function sendToPC(){
     },e=>say('與電腦的連線中斷，請重試。',true));
   }catch(e){say('無法傳到電腦：'+((e&&e.message)||''),true)}
 }
-$('#bExp').onclick=()=>{
-  if(allPins().length&&reqRef&&!(desk&&desk.fs)&&(iOS||android))return sendToPC();
-  return exportHere();
-};
-async function exportHere(){
+$('#bExp').onclick=async()=>{
   if(!allPins().length){await dlg({title:'匯出',msg:'目前沒有任何標記可以匯出。'+(cdb&&!ready?'\n雲端還沒連上，請稍後再試。':''),buttons:[['關閉',null]]});return}
+  const fname=await askName();if(!fname)return;
+  if(reqRef&&!(desk&&desk.fs)&&(iOS||android))return sendToPC(fname);
+  return exportHere(fname);
+};
+async function exportHere(fname){
   const btn=$('#bExp');btn.disabled=true;btn.textContent='製作中…';let pack;
-  try{pack=await buildPack()}catch(e){toast('匯出失敗：'+((e&&e.message)||''));return}finally{btn.disabled=false;btn.textContent='匯出 PDF＋照片'}
+  try{pack=await buildPack(fname)}catch(e){toast('匯出失敗：'+((e&&e.message)||''));return}finally{btn.disabled=false;btn.textContent='匯出 PDF＋照片'}
   const inst=desk&&!desk.fs&&desk.install?await desk.install.state().catch(()=>'unavailable'):'unavailable';
   const btns=[['關閉',null]];
   if(inst==='available')btns.push(['安裝桌面 App',async()=>{const r=await desk.install.request().catch(()=>'failed');toast(r==='installed'?'安裝中，完成後請從桌面 App 開啟再匯出':'未安裝');return r==='installed'?null:false}]);
@@ -773,7 +793,7 @@ async function exportHere(){
   },desk&&desk.fs?'':'pri']);
   if(desk&&desk.fs)btns.push(['存到桌面「案場圖片」',async b=>{
     b.disabled=true;
-    try{const path=await saveToDesktop(pack);toast('已存到桌面「案場圖片」');desk.shell.showItemInFolder(path).catch(()=>{});return null}
+    try{const path=await saveToDesktop(pack);toast('已存到「案場圖片」：'+path.split(/[\\/]/).pop());desk.shell.showItemInFolder(path).catch(()=>{});return null}
     catch(e){const m=(e&&e.message)||'';b.disabled=false;toast(m.startsWith('EPERM')?'沒有存檔權限，請允許後再試':'存檔失敗：'+m);if(m.startsWith('EPERM'))desk.permissions.manage().catch(()=>{});return false}
   },'pri']);
   await dlg({title:'匯出完成',msg:`${pack.count} 個標記、${pack.photos} 張照片，約 ${(pack.bytes.length/1048576).toFixed(1)} MB。\n壓縮檔內含：標註報告.pdf、照片資料夾、還原用備份.json。`+(pack.miss?`\n⚠ 有 ${pack.miss} 張照片讀取失敗，不在這份匯出中。`:'')+(inst==='available'||inst==='installed'?'\n用桌面 App 匯出，可直接存到桌面的「案場圖片」。':''),buttons:btns});
