@@ -80,11 +80,28 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
 #md.show{display:flex}
 #md .box{background:var(--card);color:var(--ink);border-radius:12px;padding:16px;width:min(440px,100%);max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}
 #md h3{margin:0 0 8px;font-size:16px}
-#md .msg{white-space:pre-wrap;color:var(--mute);font-size:14px;margin-bottom:10px}
+#md .msg{overflow-wrap:anywhere;white-space:pre-wrap;color:var(--mute);font-size:14px;margin-bottom:10px}
 #md textarea{min-height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;margin-bottom:8px}
 #md .bt{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:8px 16px;border-radius:20px;font-size:13px;z-index:200;opacity:0;pointer-events:none;transition:opacity .25s}
 #toast.show{opacity:1}
+.more{display:contents}#bMore{display:none}
+.shoot{display:none}
+@media(pointer:coarse){.shoot{display:flex;gap:8px;margin:10px 0 4px}.shoot .btn{flex:1;font-size:16px;font-weight:600;min-height:48px}}
+@media(max-width:820px){
+header{position:relative;flex-wrap:nowrap;padding:6px 10px;z-index:30}
+header h1{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}header h1 small{display:none}
+.seg .btn{padding:7px 12px}.sync{max-width:110px;line-height:1.3;text-align:left}
+#bMore{display:block;font-size:20px;line-height:1;min-width:42px;min-height:38px}
+.more{display:none;position:absolute;right:8px;top:calc(100% + 4px);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;box-shadow:0 8px 30px rgba(0,0,0,.3);flex-direction:column;gap:6px;min-width:190px}
+.more.show{display:flex}.more .btn{min-height:44px;font-size:15px;text-align:left}.more .btn[hidden]{display:none}
+#app{grid-template-rows:minmax(0,1fr) auto}
+.pane{display:none}body.open aside{height:52vh;height:52dvh}body.open .pane:not([hidden]){display:block}
+.tabs button{min-height:46px}
+textarea,input[type=text]{font-size:16px}
+#zoom .btn{width:42px;height:42px}#hint{left:62px;right:10px;border-radius:10px}
+.ph-item .x{width:34px;height:34px}.foot .btn{min-height:46px;font-size:15px}.cols button{min-height:36px}
+}
 </style>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions":["full-access"]}</script>
 </head>
@@ -93,10 +110,14 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
   <h1>漢宇建設-溝背段<small>點平面圖新增標記，點標記即可隨時修改</small></h1>
   <div class="seg"><button id="pA" class="btn">A棟</button><button id="pB" class="btn">B棟</button></div>
   <button class="sync" id="sync">載入中…</button>
+  <button class="btn" id="bMore" aria-label="更多功能" aria-expanded="false">⋯</button>
+  <div class="more" id="more">
+  <button class="btn" id="bHome" hidden>加到手機桌面</button>
   <button class="btn" id="bApp" hidden>安裝桌面 App</button>
   <button class="btn" id="bExp">匯出 PDF＋照片</button>
   <button class="btn" id="bImp">匯入</button>
   <button class="btn bad" id="bClr">清除此棟</button>
+  </div>
 </header>
 <div id="app">
   <div id="vp">
@@ -116,6 +137,7 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
 </div>
 <div id="lb"><button class="cls">✕</button><button class="nav l">‹</button><img alt=""><p></p><button class="nav r">›</button></div>
 <input type="file" id="fPh" accept="image/*" multiple hidden>
+<input type="file" id="fCam" accept="image/*" capture="environment" hidden>
 <div id="md"><div class="box"><h3></h3><div class="msg"></div><div class="x"></div><div class="bt"></div></div></div>
 <div id="toast"></div>
 <script>
@@ -392,21 +414,22 @@ function centerOn(p){
 function addPin(x,y){
   const p={id:uid(),no:nextNo++,label:'',x,y,note:'',color:'blue',photos:[]};
   pins.push(p);select(p.id,true);save();
-  setTimeout(()=>{const t=$('#note');t&&t.focus()},50);
+  if(!matchMedia('(pointer:coarse)').matches)$('#note')?.focus();
 }
 function pruneEmpty(){return false}
 function select(id,openEdit){
   if(id!==selId)pruneEmpty();
   selId=id;renderAll();
   if(id&&openEdit)tab('E');else if(!id)tab('L');
+  sheet(!!id);
 }
 function tab(t){
   $('#tL').classList.toggle('on',t==='L');$('#tE').classList.toggle('on',t==='E');
   $('#list').hidden=t!=='L';$('#edit').hidden=t!=='E';
   if(t==='E'&&!selId)$('#edit').innerHTML='<div class="empty">請先點選一個標記</div>';
 }
-$('#tL').onclick=()=>{if(selId){pruneEmpty();selId=null;renderAll()}tab('L')};
-$('#tE').onclick=()=>{tab('E');if(selId)renderEdit()};
+$('#tL').onclick=()=>{const close=document.body.classList.contains('open')&&$('#tL').classList.contains('on');if(selId){pruneEmpty();selId=null;renderAll()}tab('L');sheet(!close)};
+$('#tE').onclick=()=>{const close=document.body.classList.contains('open')&&$('#tE').classList.contains('on');tab('E');if(selId)renderEdit();sheet(!close)};
 
 /* ---------- editor ---------- */
 function renderEdit(){
@@ -414,6 +437,7 @@ function renderEdit(){
   if(!p){E.innerHTML='<div class="empty">請先點選一個標記</div>';return}
   const keepFocus=document.activeElement&&document.activeElement.id==='note';
   E.innerHTML=`<b>編輯標記</b><span style="color:var(--mute);font-size:12px">（所有內容可隨時修改）</span>
+  <div class="shoot"><button class="btn pri" id="eCam">拍照</button><button class="btn" id="eLib">從相簿選</button></div>
   <label class="l" for="lab">編號／簡稱（最多 4 字，留空＝自動編號 ${p.no}）</label><input type="text" id="lab" maxlength="4">
   <label class="l">類別</label><div class="cols"></div>
   <label class="l" for="note">註解</label><textarea id="note" placeholder="輸入此位置的說明、問題或備註…"></textarea>
@@ -425,6 +449,8 @@ function renderEdit(){
     b.innerHTML='<i></i><span></span>';b.querySelector('span').textContent=n;
     b.onclick=()=>{p.color=k;save();renderAll()};cols.appendChild(b);
   });
+  E.querySelector('#eCam').onclick=()=>{$('#fCam').value='';$('#fCam').click()};
+  E.querySelector('#eLib').onclick=()=>{$('#fPh').value='';$('#fPh').click()};
   const li=E.querySelector('#lab');li.value=p.label||'';
   li.oninput=()=>{p.label=li.value.trim();save();setBadge(pinEls.get(p.id).querySelector('.n'),p);renderList()};
   const ta=E.querySelector('#note');ta.value=p.note;
@@ -444,12 +470,12 @@ function renderEdit(){
   E.querySelector('#eDel').onclick=async()=>{if(await ask('刪除標記','刪除標記 '+lab(p)+' 及其全部照片？','刪除')){drop(p);pins=pins.filter(q=>q.id!==p.id);selId=null;save();renderAll();tab('L')}};
   if(keepFocus)ta.focus();
 }
-$('#fPh').onchange=async e=>{
+$('#fPh').onchange=$('#fCam').onchange=async e=>{
   const p=pins.find(q=>q.id===selId);if(!p)return;
   const files=[...e.target.files];if(!files.length)return;
   toast('處理照片中…');
-  for(const f of files){try{p.photos.push({src:await shrink(f),cap:''})}catch(err){toast('無法讀取 '+f.name)}}
-  save();renderAll();toast('已新增 '+files.length+' 張照片');
+  let ok=0;for(const f of files){try{const src=await shrink(f);p.photos.push({src,cap:''});ok++}catch(err){}}
+  save();renderAll();toast(ok===files.length?'已新增 '+ok+' 張照片':'已新增 '+ok+' 張，'+(files.length-ok)+' 張無法讀取');
 };
 function shrink(file,max=1600,q=.82){
   return new Promise((res,rej)=>{
@@ -475,6 +501,28 @@ addEventListener('keydown',e=>{
   if(lb.classList.contains('show')){if(e.key==='Escape')lb.classList.remove('show');if(e.key==='ArrowLeft')lb.querySelector('.l').click();if(e.key==='ArrowRight')lb.querySelector('.r').click();return}
   if(e.key==='Escape'&&selId&&e.target.tagName!=='TEXTAREA')select(null);
 });
+
+/* ---------- phone layout ---------- */
+const phone=()=>matchMedia('(max-width:820px)').matches;
+function sheet(on){
+  document.body.classList.toggle('open',on);
+  if(!phone())return;
+  const p=on&&pins.find(q=>q.id===selId);
+  if(p){const x=tx+p.x*W*s,y=ty+p.y*H*s;if(x<30||x>vp.clientWidth-30||y<50||y>vp.clientHeight-20){centerOn(p);return}}
+  if(!on&&s<=minS*1.02){fit();return}
+  clampView();apply();
+}
+const more=$('#more'),bMore=$('#bMore');
+const menu=on=>{more.classList.toggle('show',on);bMore.setAttribute('aria-expanded',on)};
+bMore.onclick=e=>{e.stopPropagation();menu(!more.classList.contains('show'))};
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#more,#bMore'))menu(false)},true);
+more.addEventListener('click',()=>menu(false));
+const ua=navigator.userAgent,iOS=/iPhone|iPad|iPod/.test(ua)||(/Mac/.test(ua)&&navigator.maxTouchPoints>1),android=/Android/.test(ua);
+$('#bHome').hidden=!(iOS||android);
+$('#bHome').onclick=()=>{
+  const url='https://claude.ai/artifact/E4HFjMyASiCM5Gb4FLghKD';
+  dlg({title:'加到手機桌面',msg:(iOS?'1. 按「複製連結」，用 Safari 打開並登入 Claude。\n2. 按「分享」圖示（方框加向上箭頭）。\n3. 往下滑，選「加入主畫面」，再按「加入」。':'1. 按「複製連結」，用 Chrome 打開並登入 Claude。\n2. 按右上角「⋮」。\n3. 選「加到主畫面」，再按「新增」。')+'\n\n之後從手機桌面的圖示開啟即可，資料會和電腦同步。\n'+url,buttons:[['關閉',null],['複製連結',async()=>{try{await navigator.clipboard.writeText(url);toast('已複製連結')}catch(e){toast('無法複製，請長按上方網址')}return false},'pri']]});
+};
 
 /* ---------- header actions ---------- */
 const blobUrl=b=>new Promise((r,j)=>{const f=new FileReader();f.onload=()=>r(f.result);f.onerror=j;f.readAsDataURL(b)});
