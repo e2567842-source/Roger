@@ -93,6 +93,7 @@ textarea:focus,input:focus{outline:2px solid var(--pri);outline-offset:-1px}
   <h1>漢宇建設-溝背段<small>點平面圖新增標記，點標記即可隨時修改</small></h1>
   <div class="seg"><button id="pA" class="btn">A棟</button><button id="pB" class="btn">B棟</button></div>
   <button class="sync" id="sync">載入中…</button>
+  <button class="btn" id="bApp" hidden>安裝桌面 App</button>
   <button class="btn" id="bExp">匯出 PDF＋照片</button>
   <button class="btn" id="bImp">匯入</button>
   <button class="btn bad" id="bClr">清除此棟</button>
@@ -601,7 +602,23 @@ async function buildPack(){
 /* ---------- installed desktop app: write straight to Desktop/案場圖片 ---------- */
 let desk=null;
 function appIcon(){const v=document.createElement('canvas');v.width=v.height=256;const c=v.getContext('2d');c.fillStyle='#2563eb';c.fillRect(0,0,256,256);c.fillStyle='#fff';c.beginPath();c.arc(128,104,62,Math.PI*.85,Math.PI*.15);c.lineTo(128,222);c.closePath();c.fill();c.fillStyle='#2563eb';c.beginPath();c.arc(128,104,26,0,7);c.fill();return v.toDataURL('image/png')}
-if(window.claude&&window.claude.use)claude.use('desktop').then(d=>{desk=d;if(d&&d.fs)d.app.dock.setIcon(appIcon()).catch(()=>{})}).catch(()=>{});
+/* header button: install the app, open it, or explain where to install it */
+const bApp=$('#bApp');let appState='unavailable';
+async function refreshApp(){
+  if(desk&&desk.fs){bApp.hidden=true;return}
+  appState=desk&&desk.install?await desk.install.state().catch(()=>'unavailable'):'unavailable';
+  bApp.textContent=appState==='installed'?'開啟桌面 App':'安裝桌面 App';
+  bApp.hidden=appState==='unavailable'&&!matchMedia('(hover:hover) and (pointer:fine)').matches;
+}
+bApp.onclick=()=>{
+  if(appState==='available')desk.install.request().then(r=>{
+    if(r==='installed')toast('安裝中，完成後可從電腦的應用程式清單開啟');
+    else if(r!=='cancelled')toast('無法安裝，請更新 Claude 桌面 App 後再試');
+    refreshApp()},()=>toast('無法安裝，請再按一次'));
+  else if(appState==='installed'&&desk.install.open)desk.install.open().then(r=>{if(r==='failed'||r==='unavailable')toast('無法開啟，請從電腦的應用程式清單開啟')},()=>toast('請再按一次'));
+  else dlg({title:'安裝桌面 App',msg:appState==='installed'?'已經安裝好了，請從電腦的應用程式清單開啟。':'瀏覽器裡無法安裝，請改用電腦上的 Claude 桌面 App：\n1. 打開 Claude 桌面 App，登入同一個帳號。\n2. 在 App 裡打開這個頁面。\n3. 再按一次「安裝桌面 App」。\n\n標記和照片存在雲端，安裝後會自動出現。',buttons:[['知道了',null,'pri']]});
+};
+if(window.claude&&window.claude.use)claude.use('desktop').catch(()=>null).then(d=>{desk=d;if(d&&d.fs)d.app.dock.setIcon(appIcon()).catch(()=>{});return refreshApp()});
 async function saveToDesktop(pack){
   let base='~/Desktop',sep='/';
   if(await desk.os.platform()==='win32'){ /* the Desktop folder may be moved, e.g. into OneDrive */
@@ -619,8 +636,8 @@ $('#bExp').onclick=async()=>{
   try{pack=await buildPack()}catch(e){toast('匯出失敗：'+((e&&e.message)||''));return}finally{btn.disabled=false;btn.textContent='匯出 PDF＋照片'}
   const inst=desk&&!desk.fs&&desk.install?await desk.install.state().catch(()=>'unavailable'):'unavailable';
   const btns=[['關閉',null]];
-  if(inst==='available')btns.push(['安裝電腦版',async()=>{const r=await desk.install.request().catch(()=>'failed');toast(r==='installed'?'安裝中，完成後請從電腦版開啟再匯出':'未安裝');return r==='installed'?null:false}]);
-  if(inst==='installed'&&desk.install.open)btns.push(['開啟電腦版',async()=>{const r=await desk.install.open().catch(()=>'failed');return r==='opened'?null:false}]);
+  if(inst==='available')btns.push(['安裝桌面 App',async()=>{const r=await desk.install.request().catch(()=>'failed');toast(r==='installed'?'安裝中，完成後請從桌面 App 開啟再匯出':'未安裝');return r==='installed'?null:false}]);
+  if(inst==='installed'&&desk.install.open)btns.push(['開啟桌面 App',async()=>{const r=await desk.install.open().catch(()=>'failed');return r==='opened'?null:false}]);
   btns.push(['下載壓縮檔',async()=>{
     const blob=new Blob([pack.bytes],{type:'application/zip'}),filename=pack.name+'.zip';
     if(!window.claude){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return null}
@@ -634,7 +651,7 @@ $('#bExp').onclick=async()=>{
     try{const path=await saveToDesktop(pack);toast('已存到桌面「案場圖片」');desk.shell.showItemInFolder(path).catch(()=>{});return null}
     catch(e){const m=(e&&e.message)||'';b.disabled=false;toast(m.startsWith('EPERM')?'沒有存檔權限，請允許後再試':'存檔失敗：'+m);if(m.startsWith('EPERM'))desk.permissions.manage().catch(()=>{});return false}
   },'pri']);
-  await dlg({title:'匯出完成',msg:`${pack.count} 個標記、${pack.photos} 張照片，約 ${(pack.bytes.length/1048576).toFixed(1)} MB。\n壓縮檔內含：標註報告.pdf、照片資料夾、還原用備份.json。`+(pack.miss?`\n⚠ 有 ${pack.miss} 張照片讀取失敗，不在這份匯出中。`:'')+(inst==='available'||inst==='installed'?'\n用電腦版匯出，可直接存到桌面的「案場圖片」。':''),buttons:btns});
+  await dlg({title:'匯出完成',msg:`${pack.count} 個標記、${pack.photos} 張照片，約 ${(pack.bytes.length/1048576).toFixed(1)} MB。\n壓縮檔內含：標註報告.pdf、照片資料夾、還原用備份.json。`+(pack.miss?`\n⚠ 有 ${pack.miss} 張照片讀取失敗，不在這份匯出中。`:'')+(inst==='available'||inst==='installed'?'\n用桌面 App 匯出，可直接存到桌面的「案場圖片」。':''),buttons:btns});
 };
 $('#bImp').onclick=async()=>{
   const ta=document.createElement('textarea');ta.placeholder='或在此貼上備份文字（大量照片請用檔案）';let fileText='';
