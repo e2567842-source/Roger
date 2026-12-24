@@ -114,6 +114,7 @@ textarea,input[type=text]{font-size:16px}
   <div class="more" id="more">
   <button class="btn" id="bHome" hidden>加到手機桌面</button>
   <button class="btn" id="bApp" hidden>安裝桌面 App</button>
+  <button class="btn" id="bRecv" hidden></button>
   <button class="btn" id="bExp">匯出 PDF＋照片</button>
   <button class="btn" id="bImp">匯入</button>
   <button class="btn bad" id="bClr">清除此棟</button>
@@ -290,6 +291,7 @@ async function cloud(){
   [cdb,assets]=await Promise.all([claude.use('db').catch(()=>null),claude.use('assets').catch(()=>null)]);
   if(!cdb){status('僅存本機','bad','無法使用雲端儲存，請確認已登入 claude.ai');return}
   onRemote.t=setTimeout(()=>{if(!ready)status('雲端尚未回應，暫存本機','bad')},10000);
+  linkUp().catch(()=>{});
   cdb.collection('pins').onSnapshot(onRemote,e=>{clearTimeout(onRemote.t);ready=false;status('雲端連線中斷，請重新開啟頁面','bad',e&&e.message)});
 }
 
@@ -648,7 +650,7 @@ async function buildPack(){
   return{name,bytes:makeZip(files,now),miss,photos,count:d.plans.A.pins.length+d.plans.B.pins.length};
 }
 /* ---------- installed desktop app: write straight to Desktop/案場圖片 ---------- */
-let desk=null;
+let desk=null,deskReady=null;
 function appIcon(){const v=document.createElement('canvas');v.width=v.height=256;const c=v.getContext('2d');c.fillStyle='#2563eb';c.fillRect(0,0,256,256);c.fillStyle='#fff';c.beginPath();c.arc(128,104,62,Math.PI*.85,Math.PI*.15);c.lineTo(128,222);c.closePath();c.fill();c.fillStyle='#2563eb';c.beginPath();c.arc(128,104,26,0,7);c.fill();return v.toDataURL('image/png')}
 /* header button: install the app, open it, or explain where to install it */
 const bApp=$('#bApp');let appState='unavailable';
@@ -666,7 +668,7 @@ bApp.onclick=()=>{
   else if(appState==='installed'&&desk.install.open)desk.install.open().then(r=>{if(r==='failed'||r==='unavailable')toast('無法開啟，請從電腦的應用程式清單開啟')},()=>toast('請再按一次'));
   else dlg({title:'安裝桌面 App',msg:appState==='installed'?'已經安裝好了，請從電腦的應用程式清單開啟。':'瀏覽器裡無法安裝，請改用電腦上的 Claude 桌面 App：\n1. 打開 Claude 桌面 App，登入同一個帳號。\n2. 在 App 裡打開這個頁面。\n3. 再按一次「安裝桌面 App」。\n\n標記和照片存在雲端，安裝後會自動出現。',buttons:[['知道了',null,'pri']]});
 };
-if(window.claude&&window.claude.use)claude.use('desktop').catch(()=>null).then(d=>{desk=d;if(d&&d.fs)d.app.dock.setIcon(appIcon()).catch(()=>{});return refreshApp()});
+if(window.claude&&window.claude.use)deskReady=claude.use('desktop').catch(()=>null).then(d=>{desk=d;if(d&&d.fs)d.app.dock.setIcon(appIcon()).catch(()=>{});return refreshApp()});
 async function saveToDesktop(pack){
   let base='~/Desktop',sep='/';
   if(await desk.os.platform()==='win32'){ /* the Desktop folder may be moved, e.g. into OneDrive */
@@ -678,7 +680,82 @@ async function saveToDesktop(pack){
   await desk.fs.mkdir(dir,{recursive:true});await desk.fs.writeFile(path,pack.bytes);
   return path;
 }
-$('#bExp').onclick=async()=>{
+/* ---------- phone -> computer export: a private request doc that the desktop app picks up ---------- */
+let reqRef=null,handling=false,lastReq=null,dlgNo=0;
+const DEV=(()=>{try{return localStorage.dev||(localStorage.dev=uid())}catch(e){return uid()}})();
+const canSave=async()=>!!(desk&&desk.fs)&&await desk.permissions.state('full-access').catch(()=>'unavailable')==='granted';
+const synced=()=>ready&&!pushing&&!Object.keys(dels).length&&!waiting()&&!allPins().some(([k,p])=>dirty(k,p));
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function linkUp(){
+  if(!cdb)return;
+  const u=await claude.use('user').catch(()=>null),id=u&&await u.id().catch(()=>null);
+  if(!id)return;
+  reqRef=cdb.collection('data/users/'+id).doc('export');
+  await deskReady;
+  if(!desk||!desk.fs)return;
+  reqRef.onSnapshot(s=>{lastReq=s.exists?s.data():null;if(!s.metadata.fromCache)handle()},()=>{});
+  refreshRecv();
+}
+/* desktop app side */
+async function refreshRecv(){
+  const b=$('#bRecv');if(!desk||!desk.fs||!reqRef){b.hidden=true;return}
+  const on=await canSave();b.hidden=false;b.textContent=on?'✓ 可接收手機匯出':'啟用手機匯出存檔';b.classList.toggle('pri',!on);
+}
+$('#bRecv').onclick=async()=>{
+  if(await canSave()){toast('已啟用。請保持這個 App 開啟，手機匯出會自動存到桌面「案場圖片」');handle();return}
+  const st=await desk.permissions.state('full-access').catch(()=>'unavailable');
+  try{if(st==='prompt')await desk.permissions.request(['full-access']);else await desk.permissions.manage()}catch(e){toast('無法變更權限：'+((e&&e.message)||''))}
+  await refreshRecv();handle();
+};
+async function handle(){
+  const r=lastReq;
+  if(handling||!r||!r.rid||!(r.status==='pending'||r.status==='blocked'||(r.status==='working'&&Date.now()-(r.t||0)>180000)))return;
+  handling=true;let retryIn=0;
+  const report=async o=>{const c=await reqRef.get();const d=c.exists&&c.data();if(d&&d.rid===r.rid)await reqRef.set({rid:r.rid,at:r.at||0,t:Date.now(),...o})};
+  try{
+    if(!await canSave()){if(r.status!=='blocked')await report({status:'blocked'});refreshRecv();toast('手機要求匯出，請按上方「啟用手機匯出存檔」');return}
+    const a=await reqRef.acquire({holder:DEV,ttlMs:120000});
+    if(!a.acquired){retryIn=125000;return}
+    await report({status:'working'});
+    try{
+      for(let i=0;!ready&&i<60;i++)await pause(500);
+      if(!ready)throw Error('電腦連不上雲端');
+      onRemote(await cdb.collection('pins').get());
+      if(!allPins().length)throw Error('沒有標記可以匯出');
+      const pack=await buildPack();await saveToDesktop(pack);
+      await report({status:'done',name:pack.name+'.zip',count:pack.count,photos:pack.photos,miss:pack.miss});
+      toast('已收到手機匯出，存到桌面「案場圖片」');
+    }catch(e){await report({status:'error',msg:String((e&&e.message)||'未知錯誤').slice(0,200)})}
+    await reqRef.acquire({holder:DEV,ttlMs:1000}).catch(()=>{}); /* let the lease lapse */
+  }catch(e){retryIn=15000}
+  finally{handling=false;if(retryIn)setTimeout(handle,retryIn);else if(lastReq&&lastReq.rid!==r.rid)handle()}
+}
+/* phone side */
+async function sendToPC(){
+  const my=++dlgNo,rid=uid();let open=true,sent=false,ended=false,off=null,ack=false;
+  const say=(m,end)=>{if(end)ended=true;if(open&&my===dlgNo)md.querySelector('.msg').textContent=m;else if(end)toast(m.split('\n')[0])};
+  dlg({title:'存到電腦',msg:'準備中…',buttons:[['改存到手機',()=>{setTimeout(()=>exportHere(),0);return null}],['關閉',null,'pri']]}).then(()=>{open=false});
+  try{
+    for(let i=0;!synced()&&i<240;i++){say('先把標記和照片同步到雲端…\n（剩 '+waiting()+' 張照片）');if(i%20===0&&!pushing&&ready)push();await pause(500);if(!open&&!sent&&i>200)break}
+    if(!synced()){say('還沒同步完成，無法傳到電腦。\n請確認網路後再試一次。',true);return}
+    await reqRef.set({rid,status:'pending',at:Date.now(),t:Date.now()});sent=true;
+    say('已通知電腦，等待回應…');
+    const t=setTimeout(()=>{if(!ack&&!ended)say('電腦還沒有回應。\n請確認電腦已開機，並打開桌面 App「漢宇建設-溝背段 平面圖照片標註」。\n\n請求已保留，App 打開後會自動存檔，不用重按。')},20000);
+    off=reqRef.onSnapshot(s=>{
+      const d=s.exists?s.data():null;if(!d||d.rid!==rid||d.status==='pending')return;
+      ack=true;clearTimeout(t);
+      if(d.status==='working')say('電腦正在製作 PDF 並存檔…');
+      else if(d.status==='blocked')say('電腦已收到，但還沒有存檔權限。\n請在電腦的桌面 App 上方按「啟用手機匯出存檔」，允許後會自動存檔。');
+      else if(d.status==='done'){say('已存到電腦桌面「案場圖片」\n'+String(d.name||'')+'\n'+(+d.count||0)+' 個標記、'+(+d.photos||0)+' 張照片'+(d.miss?'\n⚠ 有 '+(+d.miss)+' 張照片讀取失敗，未包含在內':''),true);setTimeout(()=>off&&off(),0)}
+      else if(d.status==='error'){say('電腦存檔失敗：'+String(d.msg||''),true);setTimeout(()=>off&&off(),0)}
+    },e=>say('與電腦的連線中斷，請重試。',true));
+  }catch(e){say('無法傳到電腦：'+((e&&e.message)||''),true)}
+}
+$('#bExp').onclick=()=>{
+  if(allPins().length&&reqRef&&!(desk&&desk.fs)&&(iOS||android))return sendToPC();
+  return exportHere();
+};
+async function exportHere(){
   if(!allPins().length){await dlg({title:'匯出',msg:'目前沒有任何標記可以匯出。'+(cdb&&!ready?'\n雲端還沒連上，請稍後再試。':''),buttons:[['關閉',null]]});return}
   const btn=$('#bExp');btn.disabled=true;btn.textContent='製作中…';let pack;
   try{pack=await buildPack()}catch(e){toast('匯出失敗：'+((e&&e.message)||''));return}finally{btn.disabled=false;btn.textContent='匯出 PDF＋照片'}
@@ -700,7 +777,7 @@ $('#bExp').onclick=async()=>{
     catch(e){const m=(e&&e.message)||'';b.disabled=false;toast(m.startsWith('EPERM')?'沒有存檔權限，請允許後再試':'存檔失敗：'+m);if(m.startsWith('EPERM'))desk.permissions.manage().catch(()=>{});return false}
   },'pri']);
   await dlg({title:'匯出完成',msg:`${pack.count} 個標記、${pack.photos} 張照片，約 ${(pack.bytes.length/1048576).toFixed(1)} MB。\n壓縮檔內含：標註報告.pdf、照片資料夾、還原用備份.json。`+(pack.miss?`\n⚠ 有 ${pack.miss} 張照片讀取失敗，不在這份匯出中。`:'')+(inst==='available'||inst==='installed'?'\n用桌面 App 匯出，可直接存到桌面的「案場圖片」。':''),buttons:btns});
-};
+}
 $('#bImp').onclick=async()=>{
   const ta=document.createElement('textarea');ta.placeholder='或在此貼上備份文字（大量照片請用檔案）';let fileText='';
   const wrap=document.createElement('div');
