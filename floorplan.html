@@ -102,6 +102,15 @@ textarea,input[type=text]{font-size:16px}
 #zoom .btn{width:42px;height:42px}#hint{left:62px;right:10px;border-radius:10px}
 .ph-item .x{width:34px;height:34px}.foot .btn{min-height:46px;font-size:15px}.cols button{min-height:36px}
 }
+#hist{position:absolute;left:10px;top:10px;display:flex;gap:6px;z-index:10}
+#hist .btn{background:var(--card);height:40px;padding:0 14px;font-size:15px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+#hist .btn:disabled{color:var(--mute);opacity:.6;cursor:default}
+#mv{position:absolute;left:10px;right:10px;top:58px;display:flex;align-items:center;gap:8px;background:var(--card);border:2px solid var(--pri);border-radius:12px;padding:8px 10px;z-index:11;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+#mv[hidden]{display:none}#mv span{flex:1;font-size:14px}#mv .btn{min-height:38px}
+body.moving .pin:not(.mving){opacity:.35}.pin.mving{z-index:6;cursor:grab}.pin.mving .b{outline:3px dashed var(--pri);outline-offset:3px}
+@keyframes fl{0%,60%{outline:5px solid #facc15;outline-offset:3px}30%,100%{outline:5px solid transparent;outline-offset:3px}}.pin.flash .b{animation:fl .8s 2}
+.hlist{max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:6px}.hlist .btn{display:flex;justify-content:space-between;gap:10px;text-align:left;white-space:normal;min-height:42px;align-items:center}.hlist small{color:var(--mute)}
+@media(prefers-reduced-motion:reduce){.pin.flash .b{animation:none;outline:5px solid #facc15}}
 </style>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions":["full-access"]}</script>
 </head>
@@ -114,6 +123,7 @@ textarea,input[type=text]{font-size:16px}
   <div class="more" id="more">
   <button class="btn" id="bHome" hidden>加到手機桌面</button>
   <button class="btn" id="bApp" hidden>安裝桌面 App</button>
+  <button class="btn" id="bHist">操作紀錄</button>
   <button class="btn" id="bRecv" hidden></button>
   <button class="btn" id="bExp">匯出 PDF＋照片</button>
   <button class="btn" id="bImp">匯入</button>
@@ -123,12 +133,14 @@ textarea,input[type=text]{font-size:16px}
 <div id="app">
   <div id="vp">
     <div id="stage"><img id="plan" alt="平面圖"></div>
+    <div id="hist"><button class="btn" id="bUndo" disabled>↶ 復原</button><button class="btn" id="bRedo" disabled aria-label="重做">↷</button></div>
+    <div id="mv" hidden><span id="mvT"></span><button class="btn" id="mvNo">取消</button><button class="btn pri" id="mvOk">完成</button></div>
     <div id="zoom">
       <button class="btn" id="zi" title="放大">＋</button>
       <button class="btn" id="zo" title="縮小">－</button>
       <button class="btn" id="zf" title="符合畫面">⤢</button>
     </div>
-    <div id="hint">點一下平面圖新增標記・拖曳平移・滾輪/雙指縮放</div>
+    <div id="hint">點一下平面圖新增標記・拖曳平移・雙指縮放・按錯可「復原」</div>
   </div>
   <aside>
     <div class="tabs"><button id="tL" class="on">標記清單 <span id="cnt">0</span></button><button id="tE">編輯</button></div>
@@ -176,15 +188,15 @@ const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB,1);r.onupgradene
 async function load(){try{const d=await idb();return await new Promise(r=>{const q=d.transaction('kv').objectStore('kv').get(KEY);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}}
 let st;
 function snap(){data[cur]={pins,nextNo};return{v:2,cur,plans:data}}
-function saveLocal(ms=300){clearTimeout(st);st=setTimeout(async()=>{try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put({...snap(),dels},KEY)}catch(e){if(!cdb||waiting())toast('無法儲存到這台裝置：'+e.message)}},ms)}
-function save(){saveLocal();schedule()}
+function saveLocal(ms=300){clearTimeout(st);st=setTimeout(async()=>{try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put({...snap(),dels,trash},KEY)}catch(e){if(!cdb||waiting())toast('無法儲存到這台裝置：'+e.message)}},ms)}
+function save(){commit();saveLocal();schedule()}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2200)}
 
 /* ---------- cloud sync (claude.ai db + assets); IndexedDB stays as the local copy ---------- */
 let lastQ=null,skipped=false,upFail=0;const mine=new Map();
 const limit=(pr,ms)=>new Promise((r,j)=>{const t=setTimeout(()=>j({code:'timeout',message:'連線逾時'}),ms);pr.then(v=>{clearTimeout(t);r(v)},e=>{clearTimeout(t);j(e)})});
 let cdb=null,assets=null,dels={},ready=false,readOnly=false,pushing=false,again=false,pt,retry=0,photoErr='';
-const gone=[];const seen=new Set(),busy=new Set();
+const seen=new Set(),busy=new Set();
 const chip=$('#sync');
 function status(t,c,title){chip.textContent=t;chip.className='sync '+(c||'');chip.title=title||''}
 const allPins=()=>{snap();return ['A','B'].flatMap(k=>data[k].pins.map(p=>[k,p]))};
@@ -210,7 +222,7 @@ async function push(){
     for(const id of Object.keys(dels)){
       status('刪除同步中…','work');
       await cdb.doc('pins/'+id).delete();
-      if(assets)for(const a of dels[id]){try{await assets.delete(a)}catch(e){}}
+      dels[id].forEach(toTrash);
       seen.delete(id);delete dels[id];saveLocal();
     }
     for(const [k,p] of allPins()){
@@ -241,7 +253,7 @@ async function push(){
         }finally{busy.delete(p.id)}
       }
     }
-    if(assets)for(const x of gone.splice(0)){if(x[0]._s&&x[0]._s.includes(x[1])){gone.push(x);continue}try{await assets.delete(x[1])}catch(e){}}
+    await emptyTrash();
     retry=0;
   }catch(e){fail=e||{}}
   pushing=false;
@@ -273,7 +285,7 @@ function merge3(base,loc,rem){
   return m;
 }
 function onRemote(q,replay){
-  snap();let changed=false;const ids=new Set();lastQ=q;
+  commit();snap();let changed=false;const ids=new Set();lastQ=q;
   q.docs.forEach(s=>{
     ids.add(s.id);
     if(busy.has(s.id)){skipped=true;return}
@@ -296,17 +308,18 @@ function onRemote(q,replay){
   });
   if(!q.metadata.fromCache){
     for(const k of ['A','B'])data[k].pins=data[k].pins.filter(p=>{
-      if(ids.has(p.id)||!seen.has(p.id)||busy.has(p.id)||replay)return true;
+      if(ids.has(p.id)||!seen.has(p.id)||busy.has(p.id)||replay||!p._s)return true;
       if(p.photos.some(h=>!h.aid&&!h.bad)){p._s=undefined;return true} /* deleted elsewhere, but photos exist only here */
       seen.delete(p.id);changed=true;if(selId===p.id)selId=null;return false;
     });
     if(renumber())changed=true;
   }else for(const k of ['A','B'])data[k].pins.sort((a,b)=>a.no-b.no);
-  pins=data[cur].pins;nextNo=data[cur].nextNo;
+  pins=data[cur].pins;nextNo=data[cur].nextNo;rebase();
   if(changed){
     saveLocal();
     const typing=$('#edit').contains(document.activeElement)&&/INPUT|TEXTAREA/.test(document.activeElement.tagName);
     renderPins();renderList();
+    if(moveId&&!pinBy(moveId))endMove(false);
     if(!typing&&!$('#edit').hidden){if(selId)renderEdit();else tab('L')}
   }
   if(!q.metadata.fromCache){
@@ -377,6 +390,7 @@ function init(){
 }
 plan.onload=init;
 function showPlan(k){
+  if(moveId)endMove(true);
   data[cur]={pins,nextNo};cur=k;pins=data[k].pins;nextNo=data[k].nextNo;selId=null;
   $('#pA').classList.toggle('on',k==='A');$('#pB').classList.toggle('on',k==='B');
   tab('L');plan.src=IMG[k];if(plan.complete&&plan.naturalWidth)init();
@@ -392,12 +406,12 @@ $('#zi').onclick=()=>zoomAt(1.5,...mid());$('#zo').onclick=()=>zoomAt(1/1.5,...m
 /* ---------- pointer: pan / pinch / add pin / drag pin ---------- */
 const ptrs=new Map();let g=null;
 vp.addEventListener('pointerdown',e=>{
-  if(e.target.closest('#zoom'))return;
+  if(e.target.closest('#zoom,#hist,#mv'))return;
   vp.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   const pinEl=e.target.closest('.pin');
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];g={type:'pinch',d:Math.hypot(a.x-b.x,a.y-b.y),moved:true};return}
-  g={type:pinEl?'pin':'pan',id:pinEl&&pinEl.dataset.id,sx:e.clientX,sy:e.clientY,tx,ty,moved:false,pid:e.pointerId};
+  g={type:!pinEl?'pan':pinEl.dataset.id===moveId?'pin':'tap',id:pinEl&&pinEl.dataset.id,sx:e.clientX,sy:e.clientY,tx,ty,moved:false,pid:e.pointerId};
 });
 vp.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId)||!g)return;
@@ -410,7 +424,7 @@ vp.addEventListener('pointermove',e=>{
   const dx=e.clientX-g.sx,dy=e.clientY-g.sy;
   if(!g.moved&&Math.hypot(dx,dy)<6)return;
   g.moved=true;
-  if(g.type==='pan'){tx=g.tx+dx;ty=g.ty+dy;clampView();apply();vp.classList.add('grab')}
+  if(g.type==='pan'||g.type==='tap'){tx=g.tx+dx;ty=g.ty+dy;clampView();apply();vp.classList.add('grab')}
   else if(g.type==='pin'){
     const pin=pins.find(p=>p.id===g.id);if(!pin)return;
     const r=vp.getBoundingClientRect();
@@ -426,11 +440,13 @@ function up(e){
   if(e.pointerId!==g.pid){return}
   const G=g;g=null;
   if(e.type==='pointercancel')return;
-  if(G.type==='pin'){if(G.moved)save();else select(G.id,true)}
+  if(G.type==='pin'){if(G.moved)save()}
+  else if(G.type==='tap'){if(!G.moved&&!moveId)select(G.id,true)}
   else if(!G.moved){
     const r=vp.getBoundingClientRect();
     const x=(e.clientX-r.left-tx)/s/W,y=(e.clientY-r.top-ty)/s/H;
     if(x<0||x>1||y<0||y>1)return;
+    if(moveId){const p=pinBy(moveId);if(p){p.x=x;p.y=y;save();renderPins()}return}
     addPin(x,y);
   }
 }
@@ -442,7 +458,7 @@ function setBadge(n,p){n.textContent=lab(p);n.style.fontSize=lab(p).length>2?'10
 function renderPins(){
   pinEls.forEach(el=>el.remove());pinEls.clear();
   pins.forEach(p=>{
-    const el=document.createElement('div');el.className='pin'+(p.id===selId?' sel':'');el.dataset.id=p.id;
+    const el=document.createElement('div');el.className='pin'+(p.id===selId?' sel':'')+(p.id===moveId?' mving':'');el.dataset.id=p.id;
     el.style.left=p.x*100+'%';el.style.top=p.y*100+'%';el.style.setProperty('--c',COLORS[p.color][1]);
     el.innerHTML='<div class="b"></div><div class="n"></div>'+(p.photos.length?'<div class="ph"></div>':'')+'<div class="tip"></div>';
     setBadge(el.querySelector('.n'),p);
@@ -478,6 +494,7 @@ function addPin(x,y){
 }
 function pruneEmpty(){return false}
 function select(id,openEdit){
+  if(moveId)endMove(true);
   if(id!==selId)pruneEmpty();
   selId=id;renderAll();
   if(id&&openEdit)tab('E');else if(!id)tab('L');
@@ -502,6 +519,7 @@ function renderEdit(){
   <label class="l">類別</label><div class="cols"></div>
   <label class="l" for="note">註解</label><textarea id="note" placeholder="輸入此位置的說明、問題或備註…"></textarea>
   <label class="l">照片（${p.photos.length}）</label><div class="photos"></div>
+  <div class="foot"><button class="btn" id="eMove">移動位置</button></div>
   <div class="foot"><button class="btn" id="eDone">完成</button><button class="btn bad" id="eDel">刪除標記</button></div>`;
   const cols=E.querySelector('.cols');
   Object.entries(COLORS).forEach(([k,[n,c]])=>{
@@ -524,13 +542,14 @@ function renderEdit(){
     const im=d.querySelector('img');im.src=ph.src;im.onclick=()=>lightbox(p,Math.max(0,p.photos.indexOf(ph)));
     if(ph.bad){im.alt='照片損壞，請刪除重拍';im.style.color='var(--bad)'}
     const inp=d.querySelector('input');inp.value=ph.cap||'';inp.oninput=()=>{ph.cap=inp.value;save()};
-    d.querySelector('.x').onclick=async()=>{if(await ask('刪除照片','確定刪除這張照片？','刪除')){const j=p.photos.indexOf(ph);if(j>=0)p.photos.splice(j,1);save();renderAll();if(ph.aid&&assets)gone.push([p,ph.aid])}};
+    d.querySelector('.x').onclick=async()=>{if(await ask('刪除照片','確定刪除這張照片？刪除後可以按「復原」找回。','刪除')){const j=p.photos.indexOf(ph);if(j>=0)p.photos.splice(j,1);save();renderAll();toTrash(ph.aid)}};
     grid.appendChild(d);
   });
   const add=document.createElement('div');add.className='addph';add.innerHTML='＋ 新增照片<br>（可多選／拍照）';
   add.onclick=()=>pick('#fPh');grid.appendChild(add);
+  E.querySelector('#eMove').onclick=()=>startMove(p);
   E.querySelector('#eDone').onclick=()=>{select(null)};
-  E.querySelector('#eDel').onclick=async()=>{if(await ask('刪除標記','刪除標記 '+lab(p)+' 及其全部照片？','刪除')){drop(p);pins=pins.filter(q=>q.id!==p.id);snap();renumber();selId=null;save();renderAll();tab('L')}};
+  E.querySelector('#eDel').onclick=async()=>{if(await ask('刪除標記','刪除標記 '+lab(p)+' 及其全部照片？刪除後可以按「復原」找回。','刪除')){drop(p);pins=pins.filter(q=>q.id!==p.id);snap();renumber();selId=null;save();renderAll();tab('L')}};
   if(keepFocus)ta.focus();
 }
 let shootId=null;
@@ -587,6 +606,121 @@ addEventListener('keydown',e=>{
   if(lb.classList.contains('show')){if(e.key==='Escape')lb.classList.remove('show');if(e.key==='ArrowLeft')lb.querySelector('.l').click();if(e.key==='ArrowRight')lb.querySelector('.r').click();return}
   if(e.key==='Escape'&&selId&&e.target.tagName!=='TEXTAREA')select(null);
 });
+
+/* ---------- undo / redo: every local change is found by comparing with the last known state ---------- */
+const hist=[],redo=[],HMAX=60;let base=new Map(),moveId=null,moveOrig=null,moveSess=0;
+const alias=new Map(),canon=new Map(); /* a restored pin gets a fresh id; old steps still find it */
+const cid=id=>canon.get(id)||id,nowId=c=>alias.get(c)||c;
+const FIELDS=['plan','label','x','y','note','color'];
+const shot=(k,p)=>({plan:k,no:p.no,label:p.label||'',x:p.x,y:p.y,note:p.note||'',color:p.color,photos:p.photos.slice(),caps:p.photos.map(h=>h.cap||'')});
+const shots=()=>new Map(allPins().map(([k,p])=>[p.id,shot(k,p)]));
+function rebase(){base=shots();histUI()}
+function kinds(a,b){
+  if(!a)return['add'];if(!b)return['del'];
+  const r=[];if(a.x!==b.x||a.y!==b.y||a.plan!==b.plan)r.push('xy');
+  for(const f of ['note','label','color'])if(a[f]!==b[f])r.push(f);
+  if(b.photos.some(h=>!a.photos.includes(h)))r.push('ph+');
+  if(a.photos.some(h=>!b.photos.includes(h)))r.push('ph-');
+  if(a.photos.some((h,i)=>{const j=b.photos.indexOf(h);return j>=0&&a.caps[i]!==b.caps[j]}))r.push('cap');
+  return r;
+}
+const WORD={add:'新增標記',del:'刪除標記',xy:'移動標記',note:'修改註解',label:'修改簡稱',color:'修改類別','ph+':'新增照片','ph-':'刪除照片',cap:'修改照片註解'};
+function commit(){
+  const cur2=shots(),items=[];
+  for(const id of new Set([...base.keys(),...cur2.keys()])){const a=base.get(id)||null,b=cur2.get(id)||null;const ks=kinds(a,b);if(ks.length)items.push({c:cid(id),a,b,ks})}
+  base=cur2;if(!items.length)return;
+  redo.length=0;
+  const one=items.length===1&&items[0].ks.length===1?items[0]:null,last=hist[hist.length-1],now=Date.now();
+  let key='';if(one){const k=one.ks[0];if(k==='xy')key=moveId?'xy:'+one.c+':'+moveSess:'';else if(['note','label','cap'].includes(k))key=k+':'+one.c}
+  if(key&&last&&last.key===key&&(key.startsWith('xy')||now-last.t<8000)){
+    last.items[0].b=one.b;last.t=now;if(!kinds(last.items[0].a,one.b).length)hist.pop();
+  }else{
+    const s=items[0].b||items[0].a,ad=items.filter(i=>!i.a).length,de=items.filter(i=>!i.b).length;
+    const text=items.length===1?items[0].ks.map(k=>WORD[k]).join('、')+' '+(s.label||s.no):[de&&'刪除 '+de+' 個標記',ad&&'新增 '+ad+' 個標記',items.length-ad-de&&'修改 '+(items.length-ad-de)+' 個標記'].filter(Boolean).join('、');
+    hist.push({items,text:NAME[s.plan]+' '+text,t:now,key});if(hist.length>HMAX)hist.shift();
+  }
+  histUI();
+}
+function apply1(e,back){
+  let plan=null,focus=null;snap();
+  for(const it of e.items){
+    const from=back?it.b:it.a,to=back?it.a:it.b,id=nowId(it.c);plan=(to||from).plan;
+    let p=allPins().map(x=>x[1]).find(q=>q.id===id);
+    if(!to){if(p){drop(p);for(const k of ['A','B'])data[k].pins=data[k].pins.filter(q=>q!==p);if(selId===id)selId=null}continue}
+    if(!p){
+      if(from)continue; /* deleted on another device meanwhile */
+      const nid=uid();alias.set(it.c,nid);canon.set(nid,it.c);
+      p={id:nid,no:to.no-.5,label:to.label,x:to.x,y:to.y,note:to.note,color:to.color,photos:to.photos.slice()};to.photos.forEach((h,i)=>{h.cap=to.caps[i]});
+      data[to.plan].pins.push(p);focus=p;continue;
+    }
+    for(const f of FIELDS)if(from[f]!==to[f]&&f!=='plan')p[f]=to[f];
+    from.photos.forEach(h=>{if(!to.photos.includes(h)){const j=p.photos.indexOf(h);if(j>=0)p.photos.splice(j,1);toTrash(h.aid)}});
+    to.photos.forEach((h,i)=>{if(!from.photos.includes(h)&&!p.photos.includes(h)){h.cap=to.caps[i];p.photos.splice(Math.min(i,p.photos.length),0,h)}else{const j=from.photos.indexOf(h);if(j>=0&&from.caps[j]!==to.caps[i])h.cap=to.caps[i]}});
+    focus=p;
+  }
+  return{plan,focus};
+}
+function step(back,n=1){
+  if(moveId)endMove(false);
+  commit();let r=null,e=null,c=0;
+  while(c<n&&(e=(back?hist:redo).pop())){r=apply1(e,back);(back?redo:hist).push(e);e.key='';c++}
+  if(!r)return;
+  renumber();rebase();saveLocal(0);schedule(300);
+  const keep=selId&&allPins().some(([,p])=>p.id===selId);
+  if(r.plan!==cur)showPlan(r.plan);
+  else if(keep)renderAll();
+  else{selId=null;renderAll();tab('L');sheet(false)}
+  const el=r.focus&&pinEls.get(r.focus.id);
+  if(el){const x=tx+r.focus.x*W*s,y=ty+r.focus.y*H*s;if(x<20||x>vp.clientWidth-20||y<40||y>vp.clientHeight-10)centerOn(r.focus);el.classList.add('flash');setTimeout(()=>el.classList.remove('flash'),1600)}
+  const top=(back?redo:hist);toast((back?'已復原：':'已重做：')+(c>1?c+' 個步驟':top[top.length-1].text));
+}
+function histUI(){
+  const u=$('#bUndo'),r=$('#bRedo');u.disabled=!hist.length;r.disabled=!redo.length;
+  u.title=hist.length?'復原：'+hist[hist.length-1].text:'沒有可復原的步驟';r.title=redo.length?'重做：'+redo[redo.length-1].text:'沒有可重做的步驟';
+}
+$('#bUndo').onclick=()=>step(true);$('#bRedo').onclick=()=>step(false);
+$('#bHist').onclick=()=>{
+  commit();const w=document.createElement('div');w.className='hlist';
+  if(!hist.length)w.textContent='目前沒有操作紀錄。';
+  hist.slice().reverse().forEach((e,i)=>{
+    const b=document.createElement('button'),d=new Date(e.t);b.className='btn';b.innerHTML='<span></span><small></small>';
+    b.firstChild.textContent=e.text;b.lastChild.textContent=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    b.onclick=()=>{md.classList.remove('show');step(true,i+1)};w.append(b);
+  });
+  dlg({title:'操作紀錄',msg:hist.length?'最新的在最上面。點一筆，就會回到那個動作之前的狀態；按錯可以再按「重做」。':'',extra:w,buttons:[['關閉',null]]});
+};
+addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)||/INPUT|TEXTAREA/.test(e.target.tagName)||md.classList.contains('show')||lb.classList.contains('show'))return;
+  const k=e.key.toLowerCase();if(k==='z'){e.preventDefault();step(!e.shiftKey)}else if(k==='y'){e.preventDefault();step(false)}
+});
+/* pins stay put unless this mode is on */
+const pinBy=id=>allPins().map(x=>x[1]).find(p=>p.id===id);
+function startMove(p){
+  commit();moveId=p.id;moveSess++;moveOrig={x:p.x,y:p.y};
+  $('#mvT').textContent='移動標記 '+lab(p)+'：拖曳它，或點一下新位置';$('#mv').hidden=false;document.body.classList.add('moving');
+  sheet(false);renderPins();const q=pinEls.get(p.id);if(q)centerIf(p);
+}
+function centerIf(p){const x=tx+p.x*W*s,y=ty+p.y*H*s;if(x<30||x>vp.clientWidth-30||y<90||y>vp.clientHeight-20)centerOn(p)}
+function endMove(ok){
+  const p=pinBy(moveId);
+  if(p&&!ok){p.x=moveOrig.x;p.y=moveOrig.y}
+  if(p)save();
+  moveId=null;$('#mv').hidden=true;document.body.classList.remove('moving');renderPins();
+  if(p&&selId===p.id){tab('E');renderEdit();sheet(true)}
+}
+$('#mvOk').onclick=()=>endMove(true);$('#mvNo').onclick=()=>endMove(false);
+/* photo files are kept for a day after removal, so undo can bring them back */
+let trash={};
+function toTrash(aid){if(aid)trash[aid]=Date.now()}
+async function emptyTrash(){
+  if(!assets)return;const used=new Set(allPins().flatMap(([,p])=>p.photos.map(h=>h.aid)));
+  for(const a of Object.keys(trash)){
+    if(used.has(a)){delete trash[a];continue}
+    if(Date.now()-trash[a]<864e5||hist.concat(redo).some(e=>e.items.some(i=>[i.a,i.b].some(v=>v&&v.photos.some(h=>h.aid===a)))))continue;
+    try{await assets.delete(a);delete trash[a]}catch(e){}
+  }
+  saveLocal();
+}
 
 /* ---------- phone layout ---------- */
 const phone=()=>matchMedia('(max-width:820px)').matches;
@@ -915,16 +1049,17 @@ $('#bImp').onclick=async()=>{
   };
   await dlg({title:'匯入備份',msg:'先解壓縮匯出的檔案，再選擇裡面的「還原用備份.json」。「取代」會清除備份中所含各棟的現有標記（雲端也會刪除）；「合併」會加在現有標記之後。',extra:wrap,buttons:[['取消',null],['合併',run('merge'),''],['取代',run('replace'),'bad']]});
 };
-$('#bClr').onclick=async()=>{if(pins.length&&await ask('清除'+NAME[cur],'確定清除'+NAME[cur]+'的全部標記與照片？雲端資料也會一併刪除，其他人與其他裝置都會看不到，且無法復原（建議先匯出備份）。','清除')){pins.forEach(drop);pins=[];nextNo=1;selId=null;save();renderAll();tab('L')}};
+$('#bClr').onclick=async()=>{if(pins.length&&await ask('清除'+NAME[cur],'確定清除'+NAME[cur]+'的全部標記與照片？其他裝置也會一併清除。\n清除後可以按「復原」找回，但關閉頁面後就無法復原，建議先匯出備份。','清除')){pins.forEach(drop);pins=[];nextNo=1;selId=null;save();renderAll();tab('L')}};
 
 load().then(d=>{
   if(d&&d.dels)dels=d.dels;
+  if(d&&d.trash)trash=d.trash;
   if(d&&d.plans){for(const k of ['A','B'])if(d.plans[k]&&Array.isArray(d.plans[k].pins))data[k]={pins:d.plans[k].pins,nextNo:d.plans[k].nextNo||d.plans[k].pins.length+1};if(d.cur==='B')cur='B'}
   else if(d&&Array.isArray(d.pins)){data.B={pins:d.pins,nextNo:d.nextNo||d.pins.length+1};cur='B'} /* 舊版資料（B棟） */
   const k=cur;cur=k==='A'?'B':'A';pins=data[cur].pins;nextNo=data[cur].nextNo;showPlan(k);
   allPins().forEach(([,p])=>{if(p._s)seen.add(p.id)});
   if(renumber())renderAll();
-  checkShoot();cloud();
+  rebase();checkShoot();cloud();
 });
 })();
 </script>
